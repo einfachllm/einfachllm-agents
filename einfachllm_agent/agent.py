@@ -7,6 +7,7 @@ from collections.abc import Iterable
 
 from google.adk.agents import LlmAgent
 
+from .delegation import Delegation, DelegationSettings, default_delegation
 from .gateway import Gateway, GatewaySettings
 from .tools import GatewayToolset
 
@@ -30,6 +31,7 @@ def build_agent(
     instruction: str,
     mcp_servers: Iterable[str],
     settings: GatewaySettings | None = None,
+    delegation: DelegationSettings | None = None,
 ) -> LlmAgent:
     """An ADK agent that reaches nothing but einfachllm.
 
@@ -37,11 +39,13 @@ def build_agent(
     description  one line; it becomes the A2A agent card's description
     instruction  what this agent is for and how it works on its task
     mcp_servers  ids of the gateway's MCP servers whose tools it uses
+    delegation   acting on behalf of a person; default from AGENT_DELEGATION
+                 and DELEGATION_* (see delegation.py)
     """
-    gateway = Gateway(agent_tag=name, settings=settings)
+    gateway = Gateway(agent_tag=name, settings=settings, delegation=Delegation(delegation) if delegation else default_delegation())
     namespaces = os.environ.get("AGENT_NAMESPACES", "")
     scope = f"\nWork only in these namespaces: {namespaces}." if namespaces else ""
-    return LlmAgent(
+    agent = LlmAgent(
         name=name,
         model=gateway.model(),
         description=description,
@@ -49,3 +53,6 @@ def build_agent(
         tools=[GatewayToolset(gateway, mcp_servers)],
         before_model_callback=gateway.before_model_callback,
     )
+    # serve.py asks the gateway whether a person may use the agent
+    object.__setattr__(agent, "_einfachllm_gateway", gateway)
+    return agent

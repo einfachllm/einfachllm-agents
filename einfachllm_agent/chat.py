@@ -6,7 +6,10 @@
 Each extra argument is one user turn; without any it reads turns from stdin.
 When the agent wants to run a call that needs confirmation, ADK pauses the run
 and this asks you; `--yes` / `--no` answer automatically (scripted runs, a
-scheduled check). Exits 0, or 2 when a run raised an error.
+scheduled check). `--user-token-file` serves the whole conversation on behalf
+of the person whose access token the file holds (AGENT_DELEGATION, see
+delegation.py). Exits 0, or 2 when a run raised an error or the person token
+was refused.
 """
 
 from __future__ import annotations
@@ -19,6 +22,7 @@ import sys
 from google.adk.runners import InMemoryRunner
 from google.genai import types
 
+from .delegation import DelegationError, default_delegation, on_behalf_of
 from .loader import load_agent
 
 CONFIRM = "adk_request_confirmation"
@@ -85,10 +89,30 @@ def main() -> None:
     group = ap.add_mutually_exclusive_group()
     group.add_argument("--yes", action="store_true", help="confirm every call that asks")
     group.add_argument("--no", action="store_true", help="decline every call that asks")
+    ap.add_argument("--user-token-file", help="act on behalf of the person whose access token this file holds")
     args = ap.parse_args()
     turns = args.turns or (line.strip() for line in sys.stdin if line.strip())
     answer = True if args.yes else False if args.no else None
-    sys.exit(asyncio.run(run(args.module, turns, answer)))
+    subject = None
+    if args.user_token_file:
+        with open(args.user_token_file, encoding="utf-8") as f:
+            subject = f.read().strip()
+    sys.exit(asyncio.run(_main(args.module, turns, answer, subject)))
+
+
+async def _main(module, turns, answer, subject) -> int:
+    if subject is not None:
+        try:
+            await default_delegation().exchange(subject)  # refuse up front, like the A2A middleware
+        except DelegationError as e:
+            print(f"  ! person token refused: {e}", file=sys.stderr)
+            return 2
+    with on_behalf_of(subject):
+        try:
+            return await run(module, turns, answer)
+        except DelegationError as e:
+            print(f"  ! {e}", file=sys.stderr)
+            return 2
 
 
 if __name__ == "__main__":

@@ -1,4 +1,7 @@
 {{- if .Values.schedule.enabled }}
+{{- if eq (toString .Values.delegation.mode) "required" }}
+{{- fail "schedule cannot run an agent with delegation.mode=required: a scheduled check has no person behind it" }}
+{{- end }}
 # A scheduled run: the agent gets the prompt once per schedule and its answer
 # lands in the job's log. Calls that need a human confirmation are declined.
 apiVersion: batch/v1

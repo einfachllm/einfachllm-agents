@@ -6,7 +6,11 @@ serving) lives here, so every agent behaves the same way.
 """
 
 from .agent import BASE_RULES, build_agent
+from .delegation import Delegation, DelegationError, DelegationSettings, on_behalf_of
 from .gateway import Gateway, GatewaySettings
 from .tools import GatewayToolset, needs_confirmation
 
-__all__ = ["BASE_RULES", "Gateway", "GatewaySettings", "GatewayToolset", "build_agent", "needs_confirmation"]
+__all__ = [
+    "BASE_RULES", "Delegation", "DelegationError", "DelegationSettings", "Gateway", "GatewaySettings",
+    "GatewayToolset", "build_agent", "needs_confirmation", "on_behalf_of",
+]

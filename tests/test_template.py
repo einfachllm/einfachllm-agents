@@ -3,11 +3,19 @@
     pip install -e ".[test]" && python -m pytest
 """
 
+import asyncio
 
 import pytest
 from mcp.types import ToolAnnotations
 
-from einfachllm_agent import Gateway, GatewaySettings, build_agent, needs_confirmation
+from einfachllm_agent import (
+    Delegation,
+    DelegationSettings,
+    Gateway,
+    GatewaySettings,
+    build_agent,
+    needs_confirmation,
+)
 from einfachllm_agent.loader import load_agent
 
 READ = ToolAnnotations(readOnlyHint=True, destructiveHint=False)
@@ -50,18 +58,19 @@ def test_credential_falls_back_to_key_and_fails_without_any():
 
 
 def test_headers_carry_credential_agent_tag_and_session():
-    gw = Gateway("my_agent", GatewaySettings(url="u", model="m", api_key="ein_key", token_file=None))
+    gw = Gateway("my_agent", GatewaySettings(url="u", model="m", api_key="ein_key", token_file=None),
+                 delegation=Delegation(DelegationSettings(mode="off")))
 
     class Ctx:
         class session:  # noqa: N801 - mimics ReadonlyContext.session
             id = "sess-1"
 
-    assert gw.headers(Ctx()) == {
+    assert asyncio.run(gw.headers(Ctx())) == {
         "Authorization": "Bearer ein_key",
         "X-EinfachLLM-Agent": "my_agent",
         "X-EinfachLLM-Session": "sess-1",
     }
-    assert "X-EinfachLLM-Session" not in gw.headers(None)
+    assert "X-EinfachLLM-Session" not in asyncio.run(gw.headers(None))
 
 
 def test_build_agent_wires_gateway_model_rules_and_namespaces(monkeypatch):

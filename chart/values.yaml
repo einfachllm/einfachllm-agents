@@ -35,11 +35,32 @@ serviceAccount:
   # Defaults to the release name.
   name: ""
 
+# Acting on behalf of a person (einfachllm Stage B, docs/delegation.md).
+# off: the agent acts with its own rights. optional/required: an app sends the
+# person's access token to the agent's A2A endpoint; the agent exchanges it at
+# the IdP and every gateway call carries the person. `required` refuses calls
+# without one (and cannot be combined with `schedule`). On the gateway: bind the
+# agent key's `delegation_client` to `clientId` and set the agent's
+# `delegation_teams`.
+delegation:
+  mode: "off"
+  flow: keycloak                 # keycloak | entra
+  tokenUrl: ""                   # the IdP's token endpoint
+  clientId: ""                   # the agent's client id at the IdP
+  clientSecret:                  # an existing Secret with the agent's client secret
+    name: ""
+    key: client-secret
+  audience: ""                   # keycloak: the gateway's client id
+  scope: ""                      # keycloak: optional client scope; entra: the gateway's scope
+
 # Serve the agent over A2A (Deployment + Service), to register in upstreams.a2a.
 a2a:
   enabled: true
   replicas: 1
   port: 8080
+  # Namespaces besides the gateway's that may call the agent directly, e.g. the
+  # app that sends person tokens (delegation).
+  allowFromNamespaces: []
 
 # Run the agent on a schedule with a fixed prompt (CronJob); the answer goes
 # to the job's log. Real writes are declined in scheduled runs.

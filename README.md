@@ -59,6 +59,9 @@ root_agent = build_agent(
   with an `adk_request_confirmation` request. Because the rule reads what the
   gateway lists, an admin who marks a tool *high risk* in the gateway's tool
   catalog makes every agent ask before calling it, with no code change.
+- **Acting on behalf of a person** (optional, [below](#acting-on-behalf-of-a-person)):
+  the agent takes a person's token from the app, exchanges it at the IdP and
+  every gateway call is narrowed to what the agent **and** that person may do.
 - **Platform rules in every prompt** (`BASE_RULES`): act only through tools,
   never invent values, name namespaces, dry run first. `AGENT_NAMESPACES`
   adds the agent's scope.
@@ -162,6 +165,82 @@ agent identity with `PATCH /admin/api/users/deploy-watcher {"a2a_agent":
 "deploy-watcher"}`. Callers then use `$GW/a2a/deploy-watcher` with their own
 key.
 
+## Acting on behalf of a person
+
+By default an agent acts with its own rights: whoever may call it gets what
+the agent may do. For agents that change things for people (the Helm agent in
+production), let the agent act **for** the person instead, with einfachllm's
+delegation ([docs/delegation.md](../../docs/delegation.md)):
+
+```
+person ──login──► app ──(person's token, audience = agent)──► agent's A2A endpoint
+                                                           │ 1. exchange at the IdP
+                                                           │    (Keycloak token exchange / Entra On-Behalf-Of)
+                                                           │ 2. ask the gateway: may this person use me?
+                                                           ▼
+          einfachllm ◄── Authorization: the agent's key or workload token
+                     ◄── EinfachLLM-On-Behalf-Of: the exchanged token (audience = gateway, azp = agent)
+```
+
+- **The exchange is the check.** The IdP refuses a forged, expired or foreign
+  token, and the agent answers that request 401 before anything runs. The
+  agent never trusts a user id it is told.
+- **The gateway decides the rest.** The agent asks it once per person token
+  (`GET /v1/models`); a person outside the agent's `delegation_teams` gets 403
+  before anything runs. Every model and tool call then carries the person, the
+  gateway narrows models and MCP tools to the intersection of agent and person,
+  and its usage rows name the person as `delegator`.
+- **Tokens stay out of the conversation.** The person's token goes only to the
+  IdP and the exchanged one only to the gateway; neither is put into a prompt or
+  the session history. Exchanged tokens are cached until shortly before expiry.
+- **`required` fails closed**: a call without a person is refused, also a call
+  path that lost the person on the way.
+
+The person's token reaches the agent from the app, not through the gateway's
+`/a2a`, which passes no caller credentials on. So the app calls the agent
+directly (`a2a.allowFromNamespaces` in the chart opens the NetworkPolicy for
+it); calls through `/a2a` reach a `required` agent without a person and are
+refused, and an `optional` agent serves them with its own rights. With
+delegation on, leave `api_key` unset on the agent's `upstreams.a2a` entry: the
+middleware would take that bearer for a person token.
+
+**Set it up (Keycloak):**
+
+1. In Keycloak: a client for the gateway (`einfachllm-gateway`); the agent as
+   a confidential client with *Standard token exchange* on; a client scope
+   with an audience mapper for `einfachllm-gateway`, optional on the agent
+   client; and an audience mapper on the app's client so the person's tokens
+   carry the agent (`helm-agent`) in `aud`.
+2. In the gateway (config editor, `access.delegation.issuers`): the realm as
+   issuer, audience `einfachllm-gateway`, `user_claim: preferred_username`.
+   Then bind the agent's key and say who may delegate:
+
+   ```bash
+   curl -X PATCH $GW/admin/keys/<agent key id> -H "$ADMIN" -H 'content-type: application/json' \
+     -d '{"delegation_client": {"issuer": "keycloak", "client_id": "helm-agent"}}'
+   curl -X PATCH $GW/admin/api/users/helm-agent -H "$ADMIN" -H 'content-type: application/json' \
+     -d '{"delegation_teams": ["ops"]}'
+   ```
+
+3. The agent's environment (or the chart's `delegation` values, see
+   `agents/helm_agent/values-delegation.yaml`):
+
+   ```bash
+   AGENT_DELEGATION=required DELEGATION_FLOW=keycloak \
+   DELEGATION_TOKEN_URL=https://sso.example/realms/acme/protocol/openid-connect/token \
+   DELEGATION_CLIENT_ID=helm-agent DELEGATION_CLIENT_SECRET_FILE=/var/run/secrets/delegation/client-secret \
+   DELEGATION_AUDIENCE=einfachllm-gateway DELEGATION_SCOPE=gateway-audience
+   ```
+
+For Entra ID use `DELEGATION_FLOW=entra` and `DELEGATION_SCOPE=api://<gateway
+app id>/access_as_user` (On-Behalf-Of); the gateway side is in
+[docs/delegation.md](../../docs/delegation.md#microsoft-entra-id-on-behalf-of).
+To try it in a terminal: `python -m einfachllm_agent.chat agents.helm_agent
+--user-token-file <file with the person's access token>`.
+
+A scheduled check has no person behind it: the chart refuses `schedule` with
+`delegation.mode=required`.
+
 ## Run it on Kubernetes
 
 ```bash
@@ -209,8 +288,10 @@ pip install -e ".[test]" && python -m pytest
 
 Unit tests for the template: the confirmation rule for every annotation shape
 (mcp 1.x and 2.x models, raw dicts, `dry_run` as bool or string), credential
-handling and token re-reads, the headers, `build_agent`, and that every agent
-under `agents/` loads.
+handling and token re-reads, the headers, `build_agent`, that every agent
+under `agents/` loads, and delegation against a fake IdP (the Keycloak and
+Entra request forms, caching and renewal, refusals, `required`/`optional`,
+and the A2A middleware's 401/403 answers).
 
 ## Models
 
@@ -252,8 +333,22 @@ cannot be read there.
 - The chart: `helm lint`, and `helm template` for both agents applied with
   `kubectl apply --dry-run=server`; the same for `k8s/`.
 - `pip install` of the template into a clean environment; `python -m pytest`
-  (17 passed).
+  (27 passed).
+- Delegation against a real Keycloak 26.4.2 (standard token exchange) and
+  einfachllm with Stage B: the Helm agent with `AGENT_DELEGATION=required`,
+  called directly by an "app" with person tokens. No token and a forged token:
+  401 before anything ran. Alice (in the agent's delegation team): the run
+  completed and every model and MCP usage row names `delegator: alice`. Bob
+  (valid at Keycloak, not in a delegation team): 403 "this person may not use
+  this agent" from the gateway check, nothing ran. With a personal tool policy
+  denying Helm writes on Alice, the agent acting for her sees only the four
+  read tools and a call to `helm__rollback_release` answers `unknown tool`,
+  while the agent alone still sees all six. The terminal runner refuses a
+  missing or forged person token (exit 2) and serves Alice's.
+- The chart with `values-delegation.yaml`: `helm lint`, server dry run, the
+  Secret mount and the extra NetworkPolicy namespace; `schedule` with
+  `required` fails to render with its message.
 
 Not tested: answering a confirmation over A2A, building the container images,
-the chart and manifests on a real cluster with a CNI, and `pod_logs` against a
-real kubelet.
+the chart and manifests on a real cluster with a CNI, `pod_logs` against a
+real kubelet, and the Entra ID flow (its request form is unit-tested only).
