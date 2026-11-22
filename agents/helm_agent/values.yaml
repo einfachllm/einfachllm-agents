@@ -1,0 +1,8 @@
+# helm install helm-agent chart/ -n agents -f agents/helm_agent/values.yaml
+agent:
+  module: agents.helm_agent
+  namespaces: [demo]
+gateway:
+  model: gpt-eu
+a2a:
+  enabled: true

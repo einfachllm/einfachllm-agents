@@ -1,0 +1,90 @@
+# The Helm tool server. It holds the cluster rights; the agent holds none.
+# Namespaces: `agents` runs the agent and this server, `demo` is the namespace
+# whose releases the tools manage, `einfachllm` runs the gateway. Adjust all
+# three, and the RoleBinding per managed namespace.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: helm-mcp
+  namespace: agents
+automountServiceAccountToken: true
+---
+# Helm stores releases as Secrets in the release namespace and applies the
+# chart's resources, so a write-capable tool server needs `edit` there.
+# For a read-only server, bind a Role with get/list on secrets instead and
+# leave upgrade/rollback unapproved in the gateway's tool catalog.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: helm-mcp-edit
+  namespace: demo
+subjects:
+  - kind: ServiceAccount
+    name: helm-mcp
+    namespace: agents
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: edit
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: helm-mcp
+  namespace: agents
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: helm-mcp }
+  template:
+    metadata:
+      labels: { app: helm-mcp }
+    spec:
+      serviceAccountName: helm-mcp
+      securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: helm-mcp
+          image: helm-mcp:latest
+          ports: [{ containerPort: 9000, name: mcp }]
+          env:
+            - { name: MCP_NAMESPACES, value: demo }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+          readinessProbe:
+            tcpSocket: { port: mcp }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 256Mi }
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: helm-mcp
+  namespace: agents
+spec:
+  selector: { app: helm-mcp }
+  ports: [{ port: 9000, targetPort: mcp, name: mcp }]
+---
+# Only the gateway may call the tool server: no path around its tool
+# catalog, argument rules, guardrails, limits and audit.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: helm-mcp-from-gateway
+  namespace: agents
+spec:
+  podSelector:
+    matchLabels: { app: helm-mcp }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: einfachllm }
+      ports: [{ port: 9000 }]

@@ -1,0 +1,42 @@
+{{- if .Values.schedule.enabled }}
+# A scheduled run: the agent gets the prompt once per schedule and its answer
+# lands in the job's log. Calls that need a human confirmation are declined.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "agent.name" . }}-check
+  labels:
+    {{- include "agent.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.schedule.cron | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 600
+      template:
+        metadata:
+          labels:
+            {{- include "agent.labels" . | nindent 12 }}
+            app.kubernetes.io/component: scheduled-check
+        spec:
+          restartPolicy: Never
+          {{- include "agent.podSecurity" . | nindent 10 }}
+          containers:
+            - name: check
+              image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command: ["python", "-m", "einfachllm_agent.chat", {{ .Values.agent.module | quote }}, "--no",
+                        {{ required "schedule.prompt is required when schedule.enabled" .Values.schedule.prompt | quote }}]
+              env:
+                {{- include "agent.env" . | nindent 16 }}
+              {{- include "agent.containerSecurity" . | nindent 14 }}
+              volumeMounts:
+                {{- include "agent.volumeMounts" . | nindent 16 }}
+              resources:
+                {{- toYaml .Values.resources | nindent 16 }}
+          volumes:
+            {{- include "agent.volumes" . | nindent 12 }}
+{{- end }}

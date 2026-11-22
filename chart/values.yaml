@@ -1,0 +1,53 @@
+# One release of this chart is one agent. Per agent, set at least `agent.module`
+# (see agents/*/values.yaml) and the gateway; everything else is shared.
+
+agent:
+  # Python module with `root_agent`, e.g. agents.helm_agent
+  module: ""
+  # Namespaces the agent should work in (prompt hint; the tool servers enforce
+  # their own MCP_NAMESPACES and RBAC).
+  namespaces: []
+  extraEnv: []
+
+gateway:
+  url: http://einfachllm.einfachllm.svc:8000
+  model: gpt-eu
+  # Kubernetes namespace of the gateway: the only one allowed to reach the
+  # agent's A2A port.
+  namespace: einfachllm
+  # Workload identity: the agent authenticates with a projected ServiceAccount
+  # token for this audience (= access.workload_identity.issuers[].audience).
+  # Bind a key to system:serviceaccount:<release namespace>:<serviceAccount name>.
+  workloadAudience: einfachllm
+  tokenExpirationSeconds: 3600
+  # Alternative to workload identity: an existing Secret holding the agent key.
+  # When set, the key is used instead of the token.
+  apiKeySecret:
+    name: ""
+    key: api-key
+
+image:
+  repository: adk-agent
+  tag: latest
+  pullPolicy: IfNotPresent
+
+serviceAccount:
+  # Defaults to the release name.
+  name: ""
+
+# Serve the agent over A2A (Deployment + Service), to register in upstreams.a2a.
+a2a:
+  enabled: true
+  replicas: 1
+  port: 8080
+
+# Run the agent on a schedule with a fixed prompt (CronJob); the answer goes
+# to the job's log. Real writes are declined in scheduled runs.
+schedule:
+  enabled: false
+  cron: "*/15 * * * *"
+  prompt: ""
+
+resources:
+  requests: { cpu: 100m, memory: 256Mi }
+  limits: { memory: 512Mi }

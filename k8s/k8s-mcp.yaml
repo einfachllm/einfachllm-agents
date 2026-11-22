@@ -1,0 +1,84 @@
+# The read-only Kubernetes tool server (deployments, pods, events, logs).
+# Namespaces: `agents` runs it, `shop` is watched, `einfachllm` runs the gateway.
+# Add one RoleBinding per watched namespace and list them in MCP_NAMESPACES.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: k8s-mcp
+  namespace: agents
+automountServiceAccountToken: true
+---
+# `view`: read most objects including pods/log, but not Secrets.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: k8s-mcp-view
+  namespace: shop
+subjects:
+  - kind: ServiceAccount
+    name: k8s-mcp
+    namespace: agents
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: view
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: k8s-mcp
+  namespace: agents
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: k8s-mcp }
+  template:
+    metadata:
+      labels: { app: k8s-mcp }
+    spec:
+      serviceAccountName: k8s-mcp
+      securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: k8s-mcp
+          image: k8s-mcp:latest
+          ports: [{ containerPort: 9001, name: mcp }]
+          env:
+            - { name: MCP_NAMESPACES, value: shop }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+          readinessProbe:
+            tcpSocket: { port: mcp }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 256Mi }
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: k8s-mcp
+  namespace: agents
+spec:
+  selector: { app: k8s-mcp }
+  ports: [{ port: 9001, targetPort: mcp, name: mcp }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: k8s-mcp-from-gateway
+  namespace: agents
+spec:
+  podSelector:
+    matchLabels: { app: k8s-mcp }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: einfachllm }
+      ports: [{ port: 9001 }]
