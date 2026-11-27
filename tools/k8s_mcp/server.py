@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 
 from mcp.server.mcpserver import MCPServer
 
-from tools.common import DNS_LABEL, READ, check_name, check_namespace, run_cli, serve
+from tools.common import DNS_LABEL, READ, Refused, check_name, check_namespace, run_cli, serve
 
 KUBECTL = os.environ.get("KUBECTL_BIN", "kubectl")
 MAX_LOG_LINES = 200
@@ -122,7 +122,7 @@ async def list_pods(namespace: str, label_selector: str = "") -> dict:
     args = ["pods", "-n", namespace]
     if label_selector:
         if not SELECTOR.fullmatch(label_selector):
-            raise ValueError(f"label_selector {label_selector!r} is not a label selector like app=web")
+            raise Refused(f"label_selector {label_selector!r} is not a label selector like app=web")
         args.append(f"--selector={label_selector}")
     res = await _get(*args)
     if res.get("ok"):

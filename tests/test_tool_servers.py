@@ -176,3 +176,19 @@ def test_label_selector_is_one_flag_value(echo_bin, monkeypatch):
         with pytest.raises(ValueError, match="label_selector"):
             asyncio.run(k8s.list_pods("demo", label_selector=bad))
 
+
+# ---- what the model reads --------------------------------------------------------
+
+def test_a_refusal_reaches_the_model_with_its_reason(echo_bin):
+    # The MCP SDK hides the message of any exception but ToolError (a crash);
+    # a refusal must say why, so the model can correct the call.
+    from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
+
+    with pytest.raises(ToolError) as e:
+        asyncio.run(helm.mcp.call_tool("upgrade_release", {"name": "web", "chart": "oci://evil.example/x", "namespace": "demo"}))
+    assert not isinstance(e.value, UnexpectedToolError)
+    assert "not from an allowed source" in str(e.value)
+    with pytest.raises(ToolError) as e:
+        asyncio.run(k8s.mcp.call_tool("pod_logs", {"name": "--kubeconfig=/x", "namespace": "demo"}))
+    assert not isinstance(e.value, UnexpectedToolError)
+    assert "not a valid Kubernetes name" in str(e.value)

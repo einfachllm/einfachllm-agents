@@ -17,7 +17,7 @@ import re
 
 from mcp.server.mcpserver import MCPServer
 
-from tools.common import READ, WRITE, check_namespace as _check_namespace, run_cli, serve
+from tools.common import READ, WRITE, Refused, check_namespace as _check_namespace, run_cli, serve
 
 HELM = os.environ.get("HELM_BIN", "helm")
 
@@ -36,17 +36,17 @@ def chart_sources() -> list[str]:
 
 def _check_release(name: str) -> None:
     if not isinstance(name, str) or not RELEASE_NAME.fullmatch(name):
-        raise ValueError(f"release name {name!r} is not a valid Helm release name")
+        raise Refused(f"release name {name!r} is not a valid Helm release name")
 
 
 def _check_chart(chart: str) -> None:
     sources = chart_sources()
     if not sources:
-        raise ValueError("upgrades are off: this tool server has no MCP_CHART_SOURCES")
+        raise Refused("upgrades are off: this tool server has no MCP_CHART_SOURCES")
     if not isinstance(chart, str) or not CHART_REF.fullmatch(chart) or ".." in chart:
-        raise ValueError(f"chart {chart!r} is not a chart reference")
+        raise Refused(f"chart {chart!r} is not a chart reference")
     if not any(chart.startswith(p) and len(chart) > len(p) for p in sources):
-        raise ValueError(f"chart {chart!r} is not from an allowed source ({', '.join(sources)})")
+        raise Refused(f"chart {chart!r} is not from an allowed source ({', '.join(sources)})")
 
 
 def _set_value(value: str) -> str:
@@ -54,7 +54,7 @@ def _set_value(value: str) -> str:
     reads "{...}" as a list; a backslash escapes either. Numbers, booleans and
     null keep their type, as with a plain --set."""
     if not isinstance(value, str) or any(c in value for c in "\n\r\0"):
-        raise ValueError("set_values values must be single-line strings")
+        raise Refused("set_values values must be single-line strings")
     return re.sub(r"([\\,{}])", r"\\\1", value)
 
 mcp = MCPServer("helm", instructions="Inspect, upgrade and roll back Helm releases.")
@@ -137,11 +137,11 @@ async def upgrade_release(
     args = ["upgrade", "-n", namespace, "--reuse-values", "-o", "json"]
     if version:
         if not isinstance(version, str) or not VERSION.fullmatch(version):
-            raise ValueError(f"version {version!r} is not a chart version like 1.2.3")
+            raise Refused(f"version {version!r} is not a chart version like 1.2.3")
         args += ["--version", version]
     for key, value in (set_values or {}).items():
         if not isinstance(key, str) or not VALUE_KEY.fullmatch(key):
-            raise ValueError(f"set_values key {key!r} is not a values path like image.tag")
+            raise Refused(f"set_values key {key!r} is not a values path like image.tag")
         args += ["--set", f"{key}={_set_value(value)}"]
     if dry_run:
         args.append("--dry-run")
@@ -159,7 +159,7 @@ async def rollback_release(name: str, namespace: str, revision: int, dry_run: bo
     _check_namespace(namespace)
     _check_release(name)
     if not isinstance(revision, int) or isinstance(revision, bool) or revision < 1:
-        raise ValueError("revision must be a positive number")
+        raise Refused("revision must be a positive number")
     args = ["rollback", "-n", namespace]
     if dry_run:
         args.append("--dry-run")

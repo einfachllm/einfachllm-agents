@@ -315,7 +315,9 @@ namespaces and label selectors are refused, names follow `--`, charts only
 from `MCP_CHART_SOURCES` (also for a dry run; upgrades off without it),
 plain versions and value paths only, and `--set` values escaped so `x,b=evil`
 cannot set a second key. With a `helm` on PATH (or `HELM_TEST_BIN`), one test
-renders those values through real `helm template`.
+renders those values through real `helm template`. A refusal reaches the
+model with its reason (`Refused` is an MCP `ToolError`; the SDK hides the
+message of any other exception), so the model can correct the call.
 
 ## Models
 

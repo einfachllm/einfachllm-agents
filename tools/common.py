@@ -24,6 +24,7 @@ import os
 import re
 
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
 READ = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True)
@@ -31,6 +32,11 @@ WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint
 MAX_OUTPUT = 16_000
 
 NAMESPACES = {n.strip() for n in os.environ.get("MCP_NAMESPACES", "").split(",") if n.strip()}
+
+
+class Refused(ToolError, ValueError):
+    """An argument this server will not run. A ToolError, so the model reads
+    the reason; the SDK reports any other exception as a crash, without it."""
 
 
 # Kubernetes object names: a DNS label (namespaces) or a DNS subdomain (most
@@ -41,15 +47,15 @@ DNS_SUBDOMAIN = re.compile(r"^(?=.{1,253}$)[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0
 
 def check_name(value: str, what: str, pattern: re.Pattern = DNS_SUBDOMAIN) -> None:
     if not isinstance(value, str) or not pattern.fullmatch(value):
-        raise ValueError(f"{what} {value!r} is not a valid Kubernetes name")
+        raise Refused(f"{what} {value!r} is not a valid Kubernetes name")
 
 
 def check_namespace(namespace: str) -> None:
     if not namespace:
-        raise ValueError("namespace is required")
+        raise Refused("namespace is required")
     check_name(namespace, "namespace", DNS_LABEL)
     if NAMESPACES and namespace not in NAMESPACES:
-        raise ValueError(f"namespace {namespace!r} is not served by this tool server")
+        raise Refused(f"namespace {namespace!r} is not served by this tool server")
 
 
 async def run_cli(binary: str, *args: str, parse_json: bool = True) -> dict:
