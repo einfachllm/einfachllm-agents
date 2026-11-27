@@ -7,7 +7,10 @@ Every tool server here:
   answers any call (the gateway is sessionless toward its clients);
 - marks every tool with MCP annotations (read-only or destructive), which the
   agent template turns into "confirm before running";
-- refuses namespaces outside MCP_NAMESPACES.
+- refuses namespaces outside MCP_NAMESPACES;
+- checks every value it puts on a command line: the arguments come from a
+  model, which a prompt injection can steer, so a name that looks like a flag
+  (`--post-renderer=...`, `--kubeconfig=...`) must never reach the CLI as one.
 
 Environment: MCP_HOST / MCP_PORT (bind address), MCP_NAMESPACES (comma-separated;
 empty = any namespace the ServiceAccount can reach).
@@ -18,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
@@ -29,9 +33,21 @@ MAX_OUTPUT = 16_000
 NAMESPACES = {n.strip() for n in os.environ.get("MCP_NAMESPACES", "").split(",") if n.strip()}
 
 
+# Kubernetes object names: a DNS label (namespaces) or a DNS subdomain (most
+# objects). Neither can start with "-", so a valid name is never a flag.
+DNS_LABEL = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
+DNS_SUBDOMAIN = re.compile(r"^(?=.{1,253}$)[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$")
+
+
+def check_name(value: str, what: str, pattern: re.Pattern = DNS_SUBDOMAIN) -> None:
+    if not isinstance(value, str) or not pattern.fullmatch(value):
+        raise ValueError(f"{what} {value!r} is not a valid Kubernetes name")
+
+
 def check_namespace(namespace: str) -> None:
     if not namespace:
         raise ValueError("namespace is required")
+    check_name(namespace, "namespace", DNS_LABEL)
     if NAMESPACES and namespace not in NAMESPACES:
         raise ValueError(f"namespace {namespace!r} is not served by this tool server")
 

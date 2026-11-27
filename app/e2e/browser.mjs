@@ -66,7 +66,7 @@ try {
   await card.getByRole("button", { name: "Run it" }).click();
   await page.locator(".bubble.agent", { hasText: "Rolled back release web" }).waitFor({ timeout: 60_000 });
   assert.equal(writes().length, before + 1, "exactly one real rollback");
-  assert.match(writes().at(-1), /^rollback web 1 -n demo$/);
+  assert.match(writes().at(-1), /^rollback -n demo -- web 1$/);
   if (shots) await page.screenshot({ path: `${shots}/done.png`, fullPage: true });
   console.log("ok: confirmed over A2A, the rollback ran once");
 

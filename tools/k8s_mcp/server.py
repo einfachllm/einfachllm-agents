@@ -12,14 +12,17 @@ KUBECTL_BIN: kubectl binary (default "kubectl").
 from __future__ import annotations
 
 import os
+import re
 from datetime import datetime, timezone
 
 from mcp.server.mcpserver import MCPServer
 
-from tools.common import READ, check_namespace, run_cli, serve
+from tools.common import DNS_LABEL, READ, check_name, check_namespace, run_cli, serve
 
 KUBECTL = os.environ.get("KUBECTL_BIN", "kubectl")
 MAX_LOG_LINES = 200
+# Label selector syntax: keys, values, =, ==, !=, in/notin (...), !key, commas.
+SELECTOR = re.compile(r"^[A-Za-z0-9!][A-Za-z0-9_.\-/=!,() ]{0,499}$")
 
 mcp = MCPServer("k8s", instructions="Read-only view of deployments, pods, events and logs.")
 
@@ -118,7 +121,9 @@ async def list_pods(namespace: str, label_selector: str = "") -> dict:
     check_namespace(namespace)
     args = ["pods", "-n", namespace]
     if label_selector:
-        args += ["-l", label_selector]
+        if not SELECTOR.fullmatch(label_selector):
+            raise ValueError(f"label_selector {label_selector!r} is not a label selector like app=web")
+        args.append(f"--selector={label_selector}")
     res = await _get(*args)
     if res.get("ok"):
         res["result"] = [_pod_summary(p) for p in res["result"].get("items", [])]
@@ -162,12 +167,15 @@ async def pod_logs(name: str, namespace: str, container: str = "", tail: int = 5
     previous=true for the run before the last restart, the usual place to see
     why a crash-looping container died."""
     check_namespace(namespace)
-    args = ["logs", name, "-n", namespace, f"--tail={max(1, min(int(tail), MAX_LOG_LINES))}"]
+    check_name(name, "pod name")
+    args = ["logs", "-n", namespace, f"--tail={max(1, min(int(tail), MAX_LOG_LINES))}"]
     if container:
-        args += ["-c", container]
+        check_name(container, "container name", DNS_LABEL)
+        args.append(f"--container={container}")
     if previous:
         args.append("--previous")
-    return await run_cli(KUBECTL, *args, parse_json=False)
+    # `--` ends the flags: the pod name is positional, whatever it holds.
+    return await run_cli(KUBECTL, *args, "--", name, parse_json=False)
 
 
 if __name__ == "__main__":

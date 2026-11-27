@@ -48,6 +48,8 @@ spec:
           ports: [{ containerPort: 9000, name: mcp }]
           env:
             - { name: MCP_NAMESPACES, value: demo }
+            # Where upgrade_release may take charts from (prefixes); empty = no upgrades.
+            - { name: MCP_CHART_SOURCES, value: "oci://registry.example/charts/" }
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

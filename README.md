@@ -80,7 +80,11 @@ root_agent = build_agent(
 1. **Tools.** Use an MCP server the gateway already has, or write one: copy
    `tools/k8s_mcp/server.py`, keep the shared plumbing in `tools/common.py`,
    and mark every tool `READ` or `WRITE`. Give the server only the
-   Kubernetes rights its tools need.
+   Kubernetes rights its tools need, and check every argument that goes onto
+   a command line: the model chooses them, and a prompt injection can steer
+   the model. `check_namespace`/`check_name` refuse anything that is not a
+   Kubernetes name, and `--` before positional arguments keeps a value from
+   being read as a flag.
 2. **Agent.** Copy `agents/deploy_watcher/` to `agents/<name>/`, write the
    instruction (what it is for, how it works, how it reports) and list its
    MCP servers.
@@ -108,7 +112,8 @@ export ADMIN="Authorization: Bearer $EINFACHLLM_MASTER_KEY" GW=http://127.0.0.1:
 **1. Start the tool servers** (they use your kubeconfig):
 
 ```bash
-MCP_HOST=127.0.0.1 MCP_PORT=9000 MCP_NAMESPACES=demo python -m tools.helm_mcp.server &
+MCP_HOST=127.0.0.1 MCP_PORT=9000 MCP_NAMESPACES=demo MCP_CHART_SOURCES=oci://registry.example/charts/ \
+  python -m tools.helm_mcp.server &
 MCP_HOST=127.0.0.1 MCP_PORT=9001 MCP_NAMESPACES=shop python -m tools.k8s_mcp.server &
 ```
 
@@ -278,7 +283,11 @@ helm install deploy-watcher chart/ -n agents -f agents/deploy_watcher/values.yam
 
 `k8s/` holds the tool servers: `helm-mcp` with `edit` in the managed
 namespace, `k8s-mcp` with `view` in the watched one, each behind a
-NetworkPolicy that admits only the gateway.
+NetworkPolicy that admits only the gateway. `helm-mcp` upgrades only from the
+chart sources in `MCP_CHART_SOURCES` (prefixes such as
+`oci://registry.example/charts/`; empty = no upgrades). Its dry run needs no
+confirmation but still pulls and renders the chart, so an open chart argument
+would let a steered model fetch any chart from anywhere.
 
 Sessions live in memory: a restarted pod forgets its conversations. For
 production, give ADK a persistent session service (for example
@@ -299,6 +308,14 @@ handling and token re-reads, the headers, `build_agent`, that every agent
 under `agents/` loads, and delegation against a fake IdP (the Keycloak and
 Entra request forms, caching and renewal, refusals, `required`/`optional`,
 and the A2A middleware's 401/403 answers).
+
+Unit tests for the tool servers (`tests/test_tool_servers.py`, against a fake
+binary that echoes its arguments): flag-like release, pod and container names,
+namespaces and label selectors are refused, names follow `--`, charts only
+from `MCP_CHART_SOURCES` (also for a dry run; upgrades off without it),
+plain versions and value paths only, and `--set` values escaped so `x,b=evil`
+cannot set a second key. With a `helm` on PATH (or `HELM_TEST_BIN`), one test
+renders those values through real `helm template`.
 
 ## Models
 
