@@ -1,0 +1,67 @@
+# helm install ops-portal chart/ -n ops-portal -f my-values.yaml
+# The agent must let this namespace in: `a2a.allowFromNamespaces: [<this namespace>]`
+# in the agent's values (agents/helm_agent/values-delegation.yaml).
+
+# The public URL people open. Redirects and the Origin check use it, never the
+# request's Host header. Register <appUrl>/auth/callback at the IdP.
+appUrl: https://ops.example.com
+
+agent:
+  # The agent's A2A service. Its card must advertise this same origin
+  # (the agent chart's A2A_PUBLIC_HOST/PORT do): the app sends people's tokens
+  # nowhere else.
+  url: http://helm-agent.agents.svc:8080
+  namespace: agents
+  # Labels of the agent's pods (the agent chart's selector), for the egress rule.
+  podLabels:
+    app.kubernetes.io/name: einfachllm-agent
+    app.kubernetes.io/instance: helm-agent
+  port: 8080
+
+oidc:
+  # Keycloak: https://sso.example/realms/acme
+  # Entra ID:  https://login.microsoftonline.com/<tenant id>/v2.0
+  issuer: ""
+  clientId: ""
+  # An existing Secret with the app's client secret.
+  clientSecret:
+    name: ""
+    key: client-secret
+  # The person's access token must have the agent as audience.
+  # Keycloak: an audience mapper on the app's client adds the agent; "openid profile" is enough.
+  # Entra ID: "openid profile offline_access api://<agent app id>/access_as_user".
+  scope: openid profile
+
+image:
+  repository: agent-app
+  tag: latest
+  pullPolicy: IfNotPresent
+
+# Sessions live in the pod's memory: one replica, and a new pod signs everyone
+# out. Do not raise this without a shared session store.
+sessionIdleSeconds: 28800
+
+service:
+  port: 80
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  # TLS secret for the appUrl host; the session cookie is Secure (__Host-).
+  tlsSecret: ""
+
+networkPolicy:
+  enabled: true
+  # Who may open the app: the ingress controller's namespace.
+  ingressFromNamespaces: [ingress-nginx]
+  # Where the IdP is. In the cluster: its namespace (and port). Outside: its
+  # address ranges. With neither, HTTPS (443) to anywhere is allowed for it.
+  idp:
+    namespace: ""
+    port: 8080
+    cidrs: []
+
+resources:
+  requests: { cpu: 50m, memory: 96Mi }
+  limits: { memory: 256Mi }

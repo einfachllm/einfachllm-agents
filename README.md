@@ -8,6 +8,10 @@ that run **behind einfachllm**, and two agents built on it:
 | `agents/helm_agent` | inspects, upgrades and rolls back Helm releases | `helm` (`tools/helm_mcp`) | yes, after a human confirms |
 | `agents/deploy_watcher` | checks deployments for anomalies and reports them, on demand or on a schedule | `k8s` (`tools/k8s_mcp`, read-only) | none |
 
+[`app/`](app/README.md) is a small web app in front of one agent: people sign
+in (Keycloak or Entra ID), the agent acts on their behalf, and they confirm its
+changes in the browser.
+
 It is **an example, not part of einfachllm**: a starting point for your own
 agents, not a hardened product.
 
@@ -204,6 +208,9 @@ refused, and an `optional` agent serves them with its own rights. With
 delegation on, leave `api_key` unset on the agent's `upstreams.a2a` entry: the
 middleware would take that bearer for a person token.
 
+[`app/`](app/README.md) is such an app: people sign in with Keycloak or Entra
+ID, talk to one agent over A2A and answer its confirmations in the browser.
+
 **Set it up (Keycloak):**
 
 1. In Keycloak: a client for the gateway (`einfachllm-gateway`); the agent as
@@ -349,6 +356,9 @@ cannot be read there.
   Secret mount and the extra NetworkPolicy namespace; `schedule` with
   `required` fails to render with its message.
 
-Not tested: answering a confirmation over A2A, building the container images,
+Answering a confirmation over A2A was tested later through the web app,
+against Keycloak with delegation `required` ([app/README.md](app/README.md#what-was-tested)).
+
+Not tested: building the container images,
 the chart and manifests on a real cluster with a CNI, `pod_logs` against a
 real kubelet, and the Entra ID flow (its request form is unit-tested only).
