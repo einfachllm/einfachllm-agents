@@ -25,6 +25,7 @@ from google.adk.models.lite_llm import LiteLlm
 from google.adk.models.llm_request import LlmRequest
 from google.genai import types
 
+from .chain import HEADER as CHAIN_HEADER, current_chain
 from .delegation import Delegation, default_delegation
 
 
@@ -63,13 +64,19 @@ class Gateway:
     async def headers(self, ctx: ReadonlyContext | None) -> dict[str, str]:
         # The credentials are the only security inputs: the agent's own in
         # Authorization and, when it serves a person, the person's exchanged
-        # token. Agent and session are log tags for run correlation in the
-        # gateway's usage views, never a scope.
+        # token, or, when another agent called it through the gateway, the
+        # chain handle (which already carries that person; the gateway refuses
+        # both on one call). Agent and session are log tags for run
+        # correlation in the gateway's usage views, never a scope.
         headers = {
             "Authorization": f"Bearer {self.settings.credential()}",
             "X-EinfachLLM-Agent": self.agent_tag,
-            **await self.delegation.header(),
         }
+        chain = current_chain()
+        if chain:
+            headers[CHAIN_HEADER] = chain
+        else:
+            headers.update(await self.delegation.header())
         session = _session_id(ctx)
         if session:
             headers["X-EinfachLLM-Session"] = session

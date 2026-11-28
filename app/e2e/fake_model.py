@@ -1,8 +1,16 @@
 """A scripted OpenAI-compatible model for the end-to-end test.
 
-It plays the Helm agent's model with a fixed script, so the test checks the
-wiring (app -> agent -> gateway -> tool server, the confirmation round trip)
-and not a model's judgment:
+It plays three agents' model with fixed scripts, chosen by the tools a
+request offers, so the test checks the wiring (app -> agent -> gateway ->
+tool server, the confirmation round trip, one agent asking another) and not a
+model's judgment:
+
+- the ops assistant (offered `deploy_watcher`): asks the watcher about
+  namespace shop, then passes its report on;
+- the deployment watcher (offered `k8s__*`): deployments, pods, the crashing
+  pod's logs, then a report built only from what those tools returned;
+
+and the Helm agent:
 
 - "roll back ..." -> helm__rollback_release(dry_run=true), then the real call
   (which the agent pauses for the person's yes), then a closing sentence that
@@ -32,10 +40,53 @@ def tool_name(tools: list, suffix: str) -> str:
     raise ValueError(f"no tool ending in {suffix}; offered: {[t.get('function', {}).get('name') for t in tools or []]}")
 
 
+def offered(tools: list) -> set[str]:
+    return {t.get("function", {}).get("name", "") for t in tools or []}
+
+
+def last_call(messages: list) -> tuple[str, dict]:
+    previous = next(m for m in reversed(messages) if m.get("role") == "assistant" and m.get("tool_calls"))
+    fn = previous["tool_calls"][0]["function"]
+    return fn["name"], json.loads(fn["arguments"])
+
+
+def assistant(messages: list) -> dict:
+    """The ops assistant: asks the watcher, then passes on what it found."""
+    last = messages[-1]
+    if last.get("role") == "user":
+        return call("deploy_watcher", {"request": "Check namespace shop for anything unusual and report."})
+    report = str(last.get("content"))
+    return text_msg("The deployment watcher checked namespace shop. Its report: " + report[:600])
+
+
+def watcher(messages: list, tools: list) -> dict:
+    """The deployment watcher: deployments, pods, the crashing pod's logs, report."""
+    last = messages[-1]
+    if last.get("role") == "user":
+        return call(tool_name(tools, "list_deployments"), {"namespace": "shop"})
+    name, _ = last_call(messages)
+    seen = " ".join(str(m.get("content")) for m in messages if m.get("role") == "tool")
+    if name.endswith("list_deployments"):
+        return call(tool_name(tools, "list_pods"), {"namespace": "shop"})
+    if name.endswith("list_pods"):
+        pod = re.search(r'api-[0-9a-z]+-[0-9a-z]+', seen)
+        return call(tool_name(tools, "pod_logs"), {"name": pod.group(0) if pod else "unknown", "namespace": "shop",
+                                                   "previous": True, "tail": 50})
+    # Only what the tools returned goes into the report.
+    crash = "CrashLoopBackOff" if "CrashLoopBackOff" in seen else "not ready"
+    log_line = re.search(r"FATAL[^\\\"]*", seen)
+    return text_msg(f"FINDINGS: 1 in shop. Deployment api: 0/2 ready, pod {crash}. "
+                    f"Log: {log_line.group(0) if log_line else 'none'}. Next step: set DATABASE_URL.")
+
+
 def reply(body: dict) -> dict:
     """The next assistant message: a tool call or text."""
     messages = body.get("messages", [])
     tools = body.get("tools", [])
+    if "deploy_watcher" in offered(tools):
+        return assistant(messages)
+    if any(n.endswith("list_deployments") for n in offered(tools)):
+        return watcher(messages, tools)
     last = messages[-1]
     if last.get("role") == "user":
         text = last.get("content")

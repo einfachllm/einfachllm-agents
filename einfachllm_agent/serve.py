@@ -22,24 +22,42 @@ from __future__ import annotations
 
 import os
 
+from a2a.types import AgentCapabilities, AgentCard, AgentInterface, AgentSkill
 from google.adk.a2a.utils.agent_to_a2a import to_a2a
 
+from .chain import ChainMiddleware
 from .delegation import DelegationMiddleware, default_delegation
 from .loader import load_agent
+
+
+def agent_card(agent, host: str, port: int) -> AgentCard:
+    """A static card. Without one, `to_a2a` lists the agent's MCP tools at
+    startup, outside any request: a chain-only agent or one that acts only for
+    a person is refused there, and the start logs an error for nothing."""
+    return AgentCard(
+        name=agent.name,
+        description=agent.description,
+        version="0.1.0",
+        supported_interfaces=[AgentInterface(url=f"http://{host}:{port}", protocol_binding="JSONRPC", protocol_version="1.0")],
+        capabilities=AgentCapabilities(streaming=True),
+        default_input_modes=["text/plain"],
+        default_output_modes=["text/plain"],
+        skills=[AgentSkill(id=agent.name, name=agent.name, description=agent.description, tags=["llm"])],
+    )
 
 
 def build_app():
     agent = load_agent()
     gateway = getattr(agent, "_einfachllm_gateway", None)
-    app = to_a2a(
-        agent,
-        host=os.environ.get("A2A_PUBLIC_HOST", "localhost"),
-        port=int(os.environ.get("A2A_PUBLIC_PORT", "8080")),
-    )
+    host = os.environ.get("A2A_PUBLIC_HOST", "localhost")
+    port = int(os.environ.get("A2A_PUBLIC_PORT", "8080"))
+    app = to_a2a(agent, host=host, port=port, agent_card=agent_card(agent, host, port))
     delegation = default_delegation()
-    if not delegation.enabled:
-        return app
-    return DelegationMiddleware(app, delegation, check_access=gateway.check_access if gateway else None)
+    if delegation.enabled:
+        app = DelegationMiddleware(app, delegation, check_access=gateway.check_access if gateway else None)
+    # Outermost: a send that came through the gateway from another agent
+    # carries the chain handle, kept for everything this request runs.
+    return ChainMiddleware(app)
 
 
 app = build_app()
