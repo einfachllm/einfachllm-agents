@@ -1,5 +1,5 @@
 # The web app for people (see README.md):
-#   docker build -t agent-app examples/adk-agents/app
+#   docker build -t agent-app app
 # One process: the Node server serves the built UI and talks to the agent.
 # Node runs the TypeScript server directly (type stripping, Node >= 22.18).
 

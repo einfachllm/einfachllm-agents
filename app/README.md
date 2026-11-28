@@ -83,7 +83,7 @@ it as is).
 
 - The agent's app registration exposes an API scope, e.g.
   `api://<agent app id>/access_as_user`; the agent redeems tokens for it with
-  On-Behalf-Of (`DELEGATION_FLOW=entra`, see [docs/delegation.md](../../../docs/delegation.md)).
+  On-Behalf-Of (`DELEGATION_FLOW=entra`, see [docs/delegation.md](https://github.com/einfachllm/einfachllm/blob/main/docs/delegation.md)).
 - An app registration for the app: a web platform with redirect URI
   `<APP_URL>/auth/callback`, a client secret, and the delegated permission to
   the agent's scope.
@@ -100,7 +100,7 @@ You need the agent running with delegation (main README, "Acting on behalf of
 a person"), Node 22.18 or newer:
 
 ```bash
-cd examples/adk-agents/app
+cd app
 npm ci && npm run build
 APP_URL=http://localhost:3000 AGENT_URL=http://127.0.0.1:8081 \
 OIDC_ISSUER=http://localhost:8180/realms/acme OIDC_ALLOW_HTTP=true \
@@ -114,10 +114,10 @@ and register that callback).
 ## Run it on Kubernetes
 
 ```bash
-docker build -t agent-app examples/adk-agents/app
+docker build -t agent-app app
 kubectl create namespace ops-portal
 kubectl -n ops-portal create secret generic agent-app-oidc --from-literal=client-secret=...
-helm install ops-portal examples/adk-agents/app/chart -n ops-portal \
+helm install ops-portal app/chart -n ops-portal \
   --set appUrl=https://ops.example.com \
   --set oidc.issuer=https://sso.example/realms/acme --set oidc.clientId=agent-app \
   --set oidc.clientSecret.name=agent-app-oidc \
@@ -174,7 +174,7 @@ rollback to `$FAKE_HELM_LOG`.
    `alice` (team `ops`) and `bob` (another team); then, as in the main README,
    register the `helm` MCP server, provision `helm-agent`, bind its key's
    `delegation_client` to `helm-agent` and set `delegation_teams: ["ops"]`.
-4. `helm-mcp` from `examples/adk-agents`: `MCP_HOST=127.0.0.1 MCP_PORT=9000 MCP_NAMESPACES=demo HELM_BIN=$PWD/app/e2e/fake_helm.sh FAKE_HELM_LOG=/tmp/helm-writes.log python -m tools.helm_mcp.server`
+4. `helm-mcp` from the repository root: `MCP_HOST=127.0.0.1 MCP_PORT=9000 MCP_NAMESPACES=demo HELM_BIN=$PWD/app/e2e/fake_helm.sh FAKE_HELM_LOG=/tmp/helm-writes.log python -m tools.helm_mcp.server`
 5. The agent on :8081 with `AGENT_DELEGATION=required`, `DELEGATION_CLIENT_ID=helm-agent`,
    `DELEGATION_CLIENT_SECRET=helm-agent-secret`, `DELEGATION_AUDIENCE=einfachllm-gateway`,
    `DELEGATION_SCOPE=gateway-audience`, the token URL of the realm, `EINFACHLLM_MODEL=fake-tools`.
@@ -199,7 +199,7 @@ identity); the watcher and the assistant (`AGENT_DELEGATION=required`,
 
 ## What was tested
 
-Against einfachllm built from this branch (`serve`, SQLite), Keycloak 26.4.2,
+Against einfachllm `main` at `1d2481f` (`serve`, SQLite), Keycloak 26.4.2,
 `google-adk` 2.15.1 with `a2a-sdk` 1.3.1 (A2A protocol 1.0, JSON-RPC),
 `@a2a-js/sdk` 1.3.0, Node 22.23, Chromium through Playwright:
 

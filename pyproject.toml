@@ -3,7 +3,7 @@ requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
 
 # The agent template as a package, for agents kept in their own repository:
-#   pip install "einfachllm-agent @ git+https://github.com/einfachllm/einfachllm#subdirectory=examples/adk-agents"
+#   pip install "einfachllm-agent @ git+https://github.com/einfachllm/einfachllm-agents"
 [project]
 name = "einfachllm-agent"
 version = "0.1.0"

@@ -3,7 +3,7 @@
 People ask an **ops assistant** in a web app how their deployments are doing.
 When a question needs a look at the cluster, the assistant asks a **deployment
 watcher**, which reads deployments, pods, events and logs and reports what is
-wrong. Every step runs through [einfachllm](../../README.md) and **for the
+wrong. Every step runs through [einfachllm](https://github.com/einfachllm/einfachllm) and **for the
 signed-in person**: the watcher can do no more than the assistant and that
 person may, and every model and tool call is logged with the person's name.
 
@@ -39,9 +39,10 @@ einfachllm, which you can use for your own agents
 
 ### What you need
 
-- **einfachllm** in the cluster (`deploy/helm/einfachllm` in this repository),
-  with a model or alias that supports tool calling, and an admin key (the
-  master key works).
+- **einfachllm** in the cluster (its Helm chart
+  [`deploy/helm/einfachllm`](https://github.com/einfachllm/einfachllm/tree/main/deploy/helm/einfachllm)),
+  newer than v0.2.1 (see [Compatibility](#compatibility)), with a model or
+  alias that supports tool calling, and an admin key (the master key works).
 - **An IdP**, Keycloak or Entra ID, where people sign in. Three clients (app
   registrations in Entra):
 
@@ -56,7 +57,6 @@ einfachllm, which you can use for your own agents
 - **Images** in a registry your cluster pulls from:
 
   ```bash
-  cd examples/adk-agents
   docker build --target agent   -t registry.example.com/agents/adk-agent:0.1.0 .
   docker build --target k8s-mcp -t registry.example.com/agents/k8s-mcp:0.1.0 .
   docker build -t registry.example.com/agents/agent-app:0.1.0 app/
@@ -114,7 +114,7 @@ EINFACHLLM_URL=... EINFACHLLM_ADMIN_KEY=... python -m einfachllm_agent.provision
 
 (`workload_issuer.from_cluster` reads the issuer from inside a pod; outside,
 replace it in the plan with the issuer's `issuer` and `jwks`, as in
-[docs/workload-identity.md](../../docs/workload-identity.md).)
+[docs/workload-identity.md](https://github.com/einfachllm/einfachllm/blob/main/docs/workload-identity.md).)
 
 ### What the release looks like
 
@@ -140,7 +140,19 @@ In the values: `global.idp.issuer: https://login.microsoftonline.com/<tenant>/v2
 api://<gateway app id>/access_as_user`, `app.oidc.scope: openid profile
 offline_access api://<ops-assistant app id>/access_as_user`,
 `provision.delegationIssuer.audience: <gateway app client id>` and
-`userClaim: upn` ([docs/delegation.md](../../docs/delegation.md#microsoft-entra-id-on-behalf-of)).
+`userClaim: upn` ([docs/delegation.md](https://github.com/einfachllm/einfachllm/blob/main/docs/delegation.md#microsoft-entra-id-on-behalf-of)).
+
+## Compatibility
+
+The agents use einfachllm's agent identities (`PUT /admin/api/agents`),
+workload identity, delegation (Stage B), agent chains with chain-only
+agents, A2A guardrails and tool-access policies.
+
+| This repository | einfachllm |
+| --- | --- |
+| `main` | `main` at [`1d2481f`](https://github.com/einfachllm/einfachllm/commit/1d2481f) or newer: the first release after v0.2.1. v0.2.1 itself lacks fixes the agents rely on (chain lifecycle, A2A guardrails, MCP server fencing). |
+
+The tested versions of each part are in [What was tested](#what-was-tested).
 
 ## The template
 
@@ -183,7 +195,7 @@ root_agent = build_agent(
   without a redeploy.
 - **Tools come from the gateway's `/mcp`**, only those of the named servers.
 - **Credential:** the agent's own key (`EINFACHLLM_API_KEY`) or a projected
-  ServiceAccount token (`EINFACHLLM_TOKEN_FILE`, [workload identity](../../docs/workload-identity.md)),
+  ServiceAccount token (`EINFACHLLM_TOKEN_FILE`, [workload identity](https://github.com/einfachllm/einfachllm/blob/main/docs/workload-identity.md)),
   read on every request so a rotated token is picked up.
 - **Run correlation:** `X-EinfachLLM-Agent` and the ADK session id as
   `X-EinfachLLM-Session` on every model and tool call, so one run is one
@@ -201,7 +213,7 @@ root_agent = build_agent(
 - **Asking other agents** (`build_agent(..., agents={"deploy-watcher": "what
   it does"})`): each becomes a tool that sends to the gateway's
   `/a2a/<id>`. The gateway runs the send as an
-  [agent chain](../../docs/agent-chains.md) for the same person, and the
+  [agent chain](https://github.com/einfachllm/einfachllm/blob/main/docs/agent-chains.md) for the same person, and the
   called agent carries the chain handle on all its calls
   (`einfachllm_agent/chain.py`; a call never carries a handle and a person's
   token together). Mark a called agent `chain_only` and it can act only
@@ -248,7 +260,6 @@ You need a running einfachllm (`einfachllm serve`), Python 3.11+, `helm` and
 that supports tool calling (see [Models](#models)).
 
 ```bash
-cd examples/adk-agents
 python -m venv .venv && . .venv/bin/activate
 pip install -e ".[test]"     # the template package, its dependencies and pytest
 export ADMIN="Authorization: Bearer $EINFACHLLM_MASTER_KEY" GW=http://127.0.0.1:8000
@@ -324,7 +335,7 @@ key.
 By default an agent acts with its own rights: whoever may call it gets what
 the agent may do. For agents that change things for people (the Helm agent in
 production), let the agent act **for** the person instead, with einfachllm's
-delegation ([docs/delegation.md](../../docs/delegation.md)):
+delegation ([docs/delegation.md](https://github.com/einfachllm/einfachllm/blob/main/docs/delegation.md)):
 
 ```
 person ──login──► app ──(person's token, audience = agent)──► agent's A2A endpoint
@@ -391,7 +402,7 @@ ID, talk to one agent over A2A and answer its confirmations in the browser.
 
 For Entra ID use `DELEGATION_FLOW=entra` and `DELEGATION_SCOPE=api://<gateway
 app id>/access_as_user` (On-Behalf-Of); the gateway side is in
-[docs/delegation.md](../../docs/delegation.md#microsoft-entra-id-on-behalf-of).
+[docs/delegation.md](https://github.com/einfachllm/einfachllm/blob/main/docs/delegation.md#microsoft-entra-id-on-behalf-of).
 To try it in a terminal: `python -m einfachllm_agent.chat agents.helm_agent
 --user-token-file <file with the person's access token>`.
 
@@ -418,7 +429,7 @@ helm install deploy-watcher chart/ -n agents -f agents/deploy_watcher/values.yam
 - a ServiceAccount with **no** Kubernetes rights and no API token mounted,
   and a projected token for the gateway's audience instead. Trust the cluster
   as a workload issuer and bind the agent's key to
-  `system:serviceaccount:agents:<release>` ([workload identity](../../docs/workload-identity.md)),
+  `system:serviceaccount:agents:<release>` ([workload identity](https://github.com/einfachllm/einfachllm/blob/main/docs/workload-identity.md)),
   e.g. in the provisioning call: `"key": {"name": "deploy-watcher", "workload":
   {"issuer": "<issuer id>", "subject": "system:serviceaccount:agents:deploy-watcher"}}`.
   No secret is created or stored. (`gateway.apiKeySecret` uses a key from a
@@ -449,7 +460,7 @@ production, give ADK a persistent session service (for example
 `DatabaseSessionService` with Postgres, from the `google-adk[db]` extra).
 
 To keep agents in their own repository, install the template as a package:
-`pip install "einfachllm-agent @ git+https://github.com/einfachllm/einfachllm#subdirectory=examples/adk-agents"`.
+`pip install "einfachllm-agent @ git+https://github.com/einfachllm/einfachllm-agents"`.
 
 ## Tests
 
@@ -504,7 +515,7 @@ without checking it against a model you trust.
 
 ### The platform (`deploy/`)
 
-Against einfachllm built from this branch (`serve`, SQLite), Keycloak 26.4.2,
+Against einfachllm `main` at `1d2481f` (`serve`, SQLite), Keycloak 26.4.2,
 a local kube-apiserver 1.31 + etcd 3.5, `google-adk` 2.15.0 in the image
 (2.15.1 in the unit tests) with `a2a-sdk` 1.3.1, and Chromium. This sandbox
 cannot run nested containers, so no kubelet: the images were built and run
@@ -545,7 +556,7 @@ model.
 
 ### The template and the Helm agent
 
-Against `einfachllm serve` (SQLite, built from this branch), Ollama
+Against `einfachllm serve` (SQLite, `main` of that time), Ollama
 (`qwen2.5:1.5b`, `qwen2.5:7b`), `helm` v3.16.4, `kubectl` v1.31 and a local
 kube-apiserver + etcd, with `google-adk` 2.15.0 and `mcp` 2.3.0. That API
 server runs no controllers or kubelet, so the test namespace's deployment and

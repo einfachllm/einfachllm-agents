@@ -1,0 +1,75 @@
+# Unit tests and chart checks on every push and pull request. The end-to-end
+# runs (einfachllm, Keycloak, a browser) are described in app/README.md and are
+# not part of this workflow. Nothing here publishes anything.
+
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Template, agents, tool servers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: azure/setup-helm@v4   # one test renders --set values through real helm
+      - run: pip install -e ".[test]"
+      - run: python -m pytest -q
+
+  app:
+    name: Web app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm test
+      - run: npm run typecheck
+      - run: npm run build
+
+  charts:
+    name: Helm charts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: chart/ (one agent)
+        run: |
+          for v in agents/helm_agent/values.yaml agents/deploy_watcher/values.yaml; do
+            helm lint chart -f "$v"
+            helm template x chart -f "$v" >/dev/null
+          done
+          helm template x chart -f agents/helm_agent/values.yaml -f agents/helm_agent/values-delegation.yaml \
+            --set networkPolicy.egress.enabled=true >/dev/null
+      - name: app/chart/
+        run: |
+          S='--set oidc.issuer=https://sso.example/realms/acme --set oidc.clientId=agent-app --set oidc.clientSecret.name=s'
+          helm lint app/chart $S
+          helm template x app/chart $S --set ingress.enabled=true --set ingress.tlsSecret=t >/dev/null
+          # refuses an http app URL
+          ! helm template x app/chart $S --set appUrl=http://ops.example >/dev/null 2>&1
+      - name: deploy/ (the platform)
+        run: |
+          helm dependency build deploy
+          helm lint deploy -f deploy/values-example.yaml
+          helm template agents deploy -n agents -f deploy/values-example.yaml >/dev/null
+          helm template agents deploy -n agents -f deploy/values-example.yaml --set provision.enabled=false >/dev/null
+          # refuses to render without an IdP
+          ! helm template agents deploy -n agents >/dev/null 2>&1
