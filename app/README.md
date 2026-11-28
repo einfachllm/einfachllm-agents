@@ -126,7 +126,11 @@ helm install ops-portal examples/adk-agents/app/chart -n ops-portal \
 
 and let the app's namespace reach the agent: `a2a.allowFromNamespaces:
 [ops-portal]` in the agent's values (already in
-`agents/helm_agent/values-delegation.yaml`).
+`agents/helm_agent/values-delegation.yaml`). `agent.name` (default
+`helm-agent`) and `agent.namespace` name the agent; the app calls
+`http://<name>.<namespace>.svc:<port>`, the origin the agent's card
+advertises. The platform chart (`../deploy/`) installs the app in front of
+the ops assistant with all of this set.
 
 The chart runs one pod (sessions are in memory) as non-root with a read-only
 root filesystem, no capabilities and no ServiceAccount token. Its
@@ -177,6 +181,21 @@ rollback to `$FAKE_HELM_LOG`.
 6. The app as in "Run it locally", `OIDC_CLIENT_SECRET=agent-app-secret`.
 7. `FAKE_HELM_LOG=/tmp/helm-writes.log node e2e/browser.mjs [screenshot dir]`
    (needs `playwright` with Chromium: `npm i -D playwright && npx playwright install chromium`).
+
+### The agent chain
+
+`e2e/chain.mjs` drives the ops assistant: Alice asks about namespace shop,
+the assistant asks the deployment watcher through the gateway, and the
+watcher's findings come back; it checks the gateway's usage rows (every
+watcher call in one chain at depth 1 for alice), that the watcher's own
+credential is refused outside a chain, and that Bob is refused. The stack:
+Keycloak and the model as above; `k8s-mcp` with `KUBECTL_BIN=e2e/fake_kubectl.sh`
+(or a real kubectl); the setup with a plan like the one in
+`einfachllm_agent/provision.py` (local URLs, keys instead of workload
+identity); the watcher and the assistant (`AGENT_DELEGATION=required`,
+`DELEGATION_CLIENT_ID=ops-assistant`) on their own ports; the app with
+`AGENT_URL` at the assistant. Then
+`GATEWAY_URL=… ADMIN_KEY=… WATCHER_KEY=… node e2e/chain.mjs`.
 
 ## What was tested
 

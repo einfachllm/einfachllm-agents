@@ -1,0 +1,17 @@
+einfachllm-agents {{ .Chart.Version }} in namespace {{ .Release.Namespace }}.
+
+Open {{ .Values.app.appUrl }} and sign in. Members of {{ join ", " .Values.provision.delegationTeams }} can ask
+the ops assistant about namespaces {{ join ", " .Values.global.namespaces }}.
+
+{{- if .Values.provision.enabled }}
+
+The gateway setup ran as a Job:
+  kubectl -n {{ .Release.Namespace }} logs job/einfachllm-agents-provision
+{{- else }}
+
+The gateway setup is off. Run it once (README, "Without the setup job").
+{{- end }}
+
+Check:
+  kubectl -n {{ .Release.Namespace }} get pods
+  kubectl -n {{ .Release.Namespace }} logs deploy/ops-assistant

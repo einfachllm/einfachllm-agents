@@ -29,7 +29,7 @@ spec:
           {{- include "agent.podSecurity" . | nindent 10 }}
           containers:
             - name: check
-              image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+              image: {{ include "agent.image" . | quote }}
               imagePullPolicy: {{ .Values.image.pullPolicy }}
               command: ["python", "-m", "einfachllm_agent.chat", {{ .Values.agent.module | quote }}, "--no",
                         {{ required "schedule.prompt is required when schedule.enabled" .Values.schedule.prompt | quote }}]

@@ -18,7 +18,7 @@ spec:
       {{- include "agent.podSecurity" . | nindent 6 }}
       containers:
         - name: agent
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          image: {{ include "agent.image" . | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command: ["uvicorn", "einfachllm_agent.serve:app", "--host", "0.0.0.0", "--port", "{{ .Values.a2a.port }}"]
           ports:
@@ -67,10 +67,15 @@ spec:
   ingress:
     - from:
         - namespaceSelector:
-            matchLabels: { kubernetes.io/metadata.name: {{ .Values.gateway.namespace }} }
+            matchLabels: { kubernetes.io/metadata.name: {{ include "agent.gatewayNamespace" . }} }
         {{- range .Values.a2a.allowFromNamespaces }}
         - namespaceSelector:
             matchLabels: { kubernetes.io/metadata.name: {{ . }} }
+        {{- end }}
+        {{- range .Values.a2a.allowFromPods }}
+        - podSelector:
+            matchLabels:
+              {{- toYaml . | nindent 14 }}
         {{- end }}
       ports: [{ port: {{ .Values.a2a.port }} }]
 {{- end }}

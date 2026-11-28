@@ -4,6 +4,9 @@
 // e2e/README (section "The agent chain") running.
 //
 //   GATEWAY_URL=http://127.0.0.1:8000 ADMIN_KEY=... WATCHER_KEY=... node e2e/chain.mjs [screenshot-dir]
+//
+// WATCHER_KEY is the watcher's credential (its key, or a ServiceAccount token
+// for the gateway's audience), to check it is refused outside a chain.
 
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -62,7 +65,9 @@ try {
   await answer.waitFor({ timeout: 90_000 });
   const text = await answer.innerText();
   assert.match(text, /CrashLoopBackOff/, "the pod state came from the watcher's tools");
-  assert.match(text, /DATABASE_URL is not set/, "the log line came from the watcher's tools");
+  // Container logs need a kubelet; EXPECT_LOG_LINE= skips this against a bare API server.
+  const logLine = process.env.EXPECT_LOG_LINE ?? "DATABASE_URL is not set";
+  if (logLine) assert.ok(text.includes(logLine), "the log line came from the watcher's tools");
   await page.locator(".activity", { hasText: "deploy_watcher" }).first().waitFor();
   assert.equal(await page.locator(".confirm").count(), 0, "reads need no confirmation");
   if (shots) await page.screenshot({ path: `${shots}/chain.png`, fullPage: true });

@@ -1,5 +1,23 @@
 {{- define "agent.name" -}}
-{{- .Release.Name | trunc 63 | trimSuffix "-" -}}
+{{- default .Release.Name .Values.nameOverride | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{/* Values a parent chart (deploy/) may set once for every agent. */}}
+{{- define "agent.gatewayUrl" -}}
+{{- (.Values.global).gatewayUrl | default .Values.gateway.url -}}
+{{- end -}}
+{{- define "agent.gatewayNamespace" -}}
+{{- (.Values.global).gatewayNamespace | default .Values.gateway.namespace -}}
+{{- end -}}
+{{- define "agent.model" -}}
+{{- (.Values.global).model | default .Values.gateway.model -}}
+{{- end -}}
+{{- define "agent.idp" -}}
+{{- toYaml (merge (dict) ((.Values.global).idp | default dict) .Values.networkPolicy.egress.idp) -}}
+{{- end -}}
+{{- define "agent.image" -}}
+{{- $g := (.Values.global).image | default dict -}}
+{{- printf "%s:%s" ($g.agent | default .Values.image.repository) ($g.tag | default .Values.image.tag) -}}
 {{- end -}}
 
 {{- define "agent.serviceAccount" -}}
@@ -8,13 +26,13 @@
 
 {{- define "agent.labels" -}}
 app.kubernetes.io/name: einfachllm-agent
-app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/instance: {{ include "agent.name" . }}
 app.kubernetes.io/component: agent
 {{- end -}}
 
 {{- define "agent.selector" -}}
 app.kubernetes.io/name: einfachllm-agent
-app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/instance: {{ include "agent.name" . }}
 {{- end -}}
 
 {{/* Environment shared by the A2A Deployment and the scheduled CronJob. */}}
@@ -22,11 +40,11 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 - name: AGENT_MODULE
   value: {{ required "agent.module is required, e.g. agents.helm_agent" .Values.agent.module | quote }}
 - name: AGENT_NAMESPACES
-  value: {{ join "," .Values.agent.namespaces | quote }}
+  value: {{ join "," (.Values.agent.namespaces | default (.Values.global).namespaces | default list) | quote }}
 - name: EINFACHLLM_URL
-  value: {{ .Values.gateway.url | quote }}
+  value: {{ include "agent.gatewayUrl" . | quote }}
 - name: EINFACHLLM_MODEL
-  value: {{ .Values.gateway.model | quote }}
+  value: {{ include "agent.model" . | quote }}
 {{- if .Values.gateway.apiKeySecret.name }}
 - name: EINFACHLLM_API_KEY
   valueFrom:
@@ -43,7 +61,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 - name: DELEGATION_FLOW
   value: {{ .Values.delegation.flow | quote }}
 - name: DELEGATION_TOKEN_URL
-  value: {{ required "delegation.tokenUrl is required when delegation is on" .Values.delegation.tokenUrl | quote }}
+  value: {{ required "delegation.tokenUrl (or global.idp.tokenUrl) is required when delegation is on" (.Values.delegation.tokenUrl | default (((.Values.global).idp | default dict).tokenUrl)) | quote }}
 - name: DELEGATION_CLIENT_ID
   value: {{ required "delegation.clientId is required when delegation is on" .Values.delegation.clientId | quote }}
 - name: DELEGATION_CLIENT_SECRET_FILE

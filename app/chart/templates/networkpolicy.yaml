@@ -29,12 +29,13 @@ spec:
       ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
     - to:
         - namespaceSelector:
-            matchLabels: { kubernetes.io/metadata.name: {{ .Values.agent.namespace }} }
+            matchLabels: { kubernetes.io/metadata.name: {{ include "app.agentNamespace" . }} }
           podSelector:
             matchLabels:
-              {{- toYaml .Values.agent.podLabels | nindent 14 }}
+              app.kubernetes.io/name: einfachllm-agent
+              app.kubernetes.io/instance: {{ .Values.agent.name }}
       ports: [{ port: {{ .Values.agent.port }} }]
-    {{- with .Values.networkPolicy.idp }}
+    {{- with (merge (dict) ((.Values.global).idp | default dict) .Values.networkPolicy.idp) }}
     {{- if .namespace }}
     - to:
         - namespaceSelector:

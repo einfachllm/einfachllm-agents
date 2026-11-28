@@ -6,17 +6,19 @@
 # request's Host header. Register <appUrl>/auth/callback at the IdP.
 appUrl: https://ops.example.com
 
+# Name of the app's objects (default: the release name).
+nameOverride: ""
+
 agent:
-  # The agent's A2A service. Its card must advertise this same origin
-  # (the agent chart's A2A_PUBLIC_HOST/PORT do): the app sends people's tokens
-  # nowhere else.
-  url: http://helm-agent.agents.svc:8080
-  namespace: agents
-  # Labels of the agent's pods (the agent chart's selector), for the egress rule.
-  podLabels:
-    app.kubernetes.io/name: einfachllm-agent
-    app.kubernetes.io/instance: helm-agent
+  # The agent: its name in the agent chart (release name or nameOverride),
+  # its namespace (default: this release's) and A2A port. The app calls
+  # http://<name>.<namespace>.svc:<port>, the origin the agent's card
+  # advertises; it sends people's tokens nowhere else.
+  name: helm-agent
+  namespace: ""
   port: 8080
+  # Only to override the derived URL.
+  url: ""
 
 oidc:
   # Keycloak: https://sso.example/realms/acme

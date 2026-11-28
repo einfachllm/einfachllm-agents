@@ -1,19 +1,151 @@
-# Agents on Google ADK behind einfachllm (template + two examples)
+# einfachllm agents: an ops assistant for Kubernetes, behind einfachllm
 
-A small template for building agents with [Google ADK](https://google.github.io/adk-docs/)
-that run **behind einfachllm**, and two agents built on it:
+People ask an **ops assistant** in a web app how their deployments are doing.
+When a question needs a look at the cluster, the assistant asks a **deployment
+watcher**, which reads deployments, pods, events and logs and reports what is
+wrong. Every step runs through [einfachllm](../../README.md) and **for the
+signed-in person**: the watcher can do no more than the assistant and that
+person may, and every model and tool call is logged with the person's name.
 
-| Agent | What it does | Tools (MCP server) | Writes |
-| --- | --- | --- | --- |
-| `agents/helm_agent` | inspects, upgrades and rolls back Helm releases | `helm` (`tools/helm_mcp`) | yes, after a human confirms |
-| `agents/deploy_watcher` | checks deployments for anomalies and reports them, on demand or on a schedule | `k8s` (`tools/k8s_mcp`, read-only) | none |
+```
+ person ──login (Keycloak / Entra ID)──► web app (app/)
+                                            │ the person's token
+                                            ▼
+                                    ops-assistant  (acts for the person; no cluster rights)
+                                            │ "check namespace shop"  ── through einfachllm /a2a
+                                            ▼                            (an agent chain for the person)
+                                    deploy-watcher (chain-only; no cluster rights)
+                                            │ tool calls             ── through einfachllm /mcp
+                                            ▼
+                                    k8s-mcp        (`view` in the watched namespaces only)
+```
 
-[`app/`](app/README.md) is a small web app in front of one agent: people sign
-in (Keycloak or Entra ID), the agent acts on their behalf, and they confirm its
-changes in the browser.
+One Helm release installs it all and sets up the gateway:
+[Deploy](#deploy). Built from a small template for
+[Google ADK](https://google.github.io/adk-docs/) agents that run behind
+einfachllm, which you can use for your own agents
+([Build a new agent](#build-a-new-agent)).
 
-It is **an example, not part of einfachllm**: a starting point for your own
-agents, not a hardened product.
+| Part | What it does | Rights |
+| --- | --- | --- |
+| `agents/ops_assistant` | talks with people, asks the watcher | none of its own; acts for the person |
+| `agents/deploy_watcher` | checks deployments and reports anomalies with evidence | none of its own; runs only inside a chain |
+| `tools/k8s_mcp` | read-only Kubernetes tools (deployments, pods, events, logs) | `view` in the watched namespaces |
+| `app/` | web app: sign-in, chat, confirmations ([app/README.md](app/README.md)) | none |
+| `deploy/` | one chart for all of the above, plus the gateway setup | |
+| `agents/helm_agent`, `tools/helm_mcp` | a second example: inspects, upgrades and rolls back Helm releases after a person confirms | Helm rights in the managed namespaces |
+
+## Deploy
+
+### What you need
+
+- **einfachllm** in the cluster (`deploy/helm/einfachllm` in this repository),
+  with a model or alias that supports tool calling, and an admin key (the
+  master key works).
+- **An IdP**, Keycloak or Entra ID, where people sign in. Three clients (app
+  registrations in Entra):
+
+  | Client | Kind | What it needs |
+  | --- | --- | --- |
+  | `einfachllm-gateway` | audience only | (Entra: an API with scope `access_as_user`) |
+  | `ops-assistant` | confidential | Keycloak: *standard token exchange* on, optional client scope `gateway-audience` (audience mapper for `einfachllm-gateway`). Entra: exposes `api://<id>/access_as_user`, may call the gateway's API (On-Behalf-Of) |
+  | `agent-app` | confidential, code flow | redirect `https://<app host>/auth/callback`, post-logout `https://<app host>/`. Keycloak: an audience mapper adding `ops-assistant`. Entra: permission to the assistant's scope |
+
+  [`app/e2e/realm.json`](app/e2e/realm.json) is a working Keycloak realm with
+  these clients (test passwords; do not use it as is).
+- **Images** in a registry your cluster pulls from:
+
+  ```bash
+  cd examples/adk-agents
+  docker build --target agent   -t registry.example.com/agents/adk-agent:0.1.0 .
+  docker build --target k8s-mcp -t registry.example.com/agents/k8s-mcp:0.1.0 .
+  docker build -t registry.example.com/agents/agent-app:0.1.0 app/
+  # docker push ... each of them
+  ```
+
+### Install
+
+```bash
+kubectl create namespace agents
+kubectl -n agents create secret generic einfachllm-admin  --from-literal=admin-key=<einfachllm admin key>
+kubectl -n agents create secret generic ops-assistant-idp --from-literal=client-secret=<ops-assistant secret>
+kubectl -n agents create secret generic agent-app-oidc    --from-literal=client-secret=<agent-app secret>
+
+cp deploy/values-example.yaml my-values.yaml   # your gateway, model, IdP, namespaces, images, app URL, owner
+helm dependency build deploy/
+helm install agents deploy/ -n agents -f my-values.yaml
+```
+
+That is all. The release runs the app, both agents and `k8s-mcp`, and after
+every install and upgrade a **setup job** (`einfachllm_agent.provision`)
+brings the gateway to the plan the values describe:
+
+- registers `k8s-mcp` as MCP server `k8s` and the watcher as A2A agent
+  `deploy-watcher`;
+- trusts this cluster's ServiceAccount tokens (it reads the issuer and its
+  keys from the API server and stores them in the gateway), so the agents
+  authenticate with their projected tokens and **no API key is stored
+  anywhere**; and trusts your IdP for people's tokens;
+- creates both agents with their keys: the assistant may call only the
+  watcher and may act for members of `provision.delegationTeams`; the watcher
+  is **chain-only**; each gets a tool policy (a chain is the intersection of
+  everyone on it, so the assistant's ceiling includes `k8s` too);
+- creates the owner and the delegation teams if they are missing.
+
+The job changes only what differs: an upgrade with the same values changes
+nothing. Its log: `kubectl -n agents logs job/einfachllm-agents-provision`.
+
+Then add people to the delegation team (SSO group mapping or the admin UI)
+and open the app.
+
+**Upgrades.** `helm upgrade agents deploy/ -n agents -f my-values.yaml`. Run
+one after the cluster rotates its ServiceAccount signing keys: the job stores
+the new key set in the gateway.
+
+**Without the setup job** (`provision.enabled: false`, e.g. when the cluster
+must not hold an admin key): render the plan and run the setup yourself,
+from anywhere that reaches the gateway and the cluster's issuer:
+
+```bash
+helm template agents deploy/ -n agents -f my-values.yaml --set provision.enabled=true \
+  --show-only templates/provision.yaml | yq 'select(.kind == "ConfigMap") | .data["plan.json"]' > plan.json
+EINFACHLLM_URL=... EINFACHLLM_ADMIN_KEY=... python -m einfachllm_agent.provision plan.json
+```
+
+(`workload_issuer.from_cluster` reads the issuer from inside a pod; outside,
+replace it in the plan with the issuer's `issuer` and `jwks`, as in
+[docs/workload-identity.md](../../docs/workload-identity.md).)
+
+### What the release looks like
+
+- Every pod runs as non-root with a read-only root filesystem, no
+  capabilities and the runtime's seccomp profile. Only `k8s-mcp` gets a
+  Kubernetes API token; the agents get a token for the gateway's audience
+  only.
+- NetworkPolicies: the app is reachable from the ingress controller only and
+  reaches DNS, the assistant and the IdP; the assistant is reachable from the
+  app only and reaches DNS, the gateway and the IdP; the watcher is reachable
+  from the gateway only and reaches DNS and the gateway; `k8s-mcp` is
+  reachable from the gateway only and reaches DNS and the API server. Narrow
+  the IdP and API server rules with `global.idp.namespace`/`cidrs` and
+  `k8sMcp.apiServerCidrs`.
+- The app and the agents keep conversations in memory: one replica each, and
+  a restart starts conversations afresh.
+
+### Entra ID
+
+In the values: `global.idp.issuer: https://login.microsoftonline.com/<tenant>/v2.0`,
+`global.idp.tokenUrl: https://login.microsoftonline.com/<tenant>/oauth2/v2.0/token`,
+`ops-assistant.delegation.flow: entra`, `ops-assistant.delegation.scope:
+api://<gateway app id>/access_as_user`, `app.oidc.scope: openid profile
+offline_access api://<ops-assistant app id>/access_as_user`,
+`provision.delegationIssuer.audience: <gateway app client id>` and
+`userClaim: upn` ([docs/delegation.md](../../docs/delegation.md#microsoft-entra-id-on-behalf-of)).
+
+## The template
+
+Everything below is the template the agents are built on, for your own
+agents and for running parts of this without the platform chart.
 
 ```
              ┌────────────────── einfachllm ──────────────────┐
@@ -66,6 +198,16 @@ root_agent = build_agent(
 - **Acting on behalf of a person** (optional, [below](#acting-on-behalf-of-a-person)):
   the agent takes a person's token from the app, exchanges it at the IdP and
   every gateway call is narrowed to what the agent **and** that person may do.
+- **Asking other agents** (`build_agent(..., agents={"deploy-watcher": "what
+  it does"})`): each becomes a tool that sends to the gateway's
+  `/a2a/<id>`. The gateway runs the send as an
+  [agent chain](../../docs/agent-chains.md) for the same person, and the
+  called agent carries the chain handle on all its calls
+  (`einfachllm_agent/chain.py`; a call never carries a handle and a person's
+  token together). Mark a called agent `chain_only` and it can act only
+  inside such a chain, with no more rights than everyone before it. The
+  called agent must answer without asking anyone to confirm (use read-only
+  agents).
 - **Platform rules in every prompt** (`BASE_RULES`): act only through tools,
   never invent values, name namespaces, dry run first. `AGENT_NAMESPACES`
   adds the agent's scope.
@@ -88,11 +230,14 @@ root_agent = build_agent(
 2. **Agent.** Copy `agents/deploy_watcher/` to `agents/<name>/`, write the
    instruction (what it is for, how it works, how it reports) and list its
    MCP servers.
-3. **Gateway.** Register the MCP server (`POST
-   /admin/api/config/items/mcp_servers`, then `POST /admin/reload`),
-   provision the agent (`PUT /admin/api/agents/<id>`, it gets a team of its
-   own) and give that team a tool policy that allows only its servers (below).
-4. **Deploy.** `helm install <name> chart/ -n agents -f agents/<name>/values.yaml`.
+3. **Gateway.** Describe it in a plan and run `python -m
+   einfachllm_agent.provision plan.json` (see its docstring): it registers
+   the MCP and A2A upstreams, provisions the agent with its key and a team
+   tool policy that allows only its servers, and changes nothing on a re-run.
+   Or by hand, as in [Run it locally](#run-it-locally).
+4. **Deploy.** Add it to `deploy/` like the two agents there (a subchart
+   alias, its entry in the plan helper), or alone:
+   `helm install <name> chart/ -n agents -f agents/<name>/values.yaml`.
 
 `pytest` (see [Tests](#tests)) checks that every agent module loads.
 
@@ -253,7 +398,10 @@ To try it in a terminal: `python -m einfachllm_agent.chat agents.helm_agent
 A scheduled check has no person behind it: the chart refuses `schedule` with
 `delegation.mode=required`.
 
-## Run it on Kubernetes
+## Run single agents on Kubernetes
+
+[Deploy](#deploy) installs the ops assistant and the watcher together. To run
+one agent on its own (the Helm agent, or one of yours):
 
 ```bash
 docker build --target agent    -t adk-agent .    # one image for every agent
@@ -279,7 +427,14 @@ helm install deploy-watcher chart/ -n agents -f agents/deploy_watcher/values.yam
   only the gateway's namespace reaches it (the endpoint has no auth of its own).
 - `schedule.enabled`: a CronJob that runs the agent with `schedule.prompt`
   and declines every confirmation; the report is in the job's log. The
-  watcher's values check namespace `shop` every 15 minutes.
+  watcher's values check namespace `shop` every 15 minutes (not for a
+  chain-only watcher: a scheduled run has no chain; give it a second
+  identity).
+- `nameOverride` names the objects and the ServiceAccount (default: the
+  release); `a2a.allowFromPods` lets pods of the same namespace call the
+  agent; `networkPolicy.egress.enabled` limits the agent's outgoing traffic
+  to DNS, the gateway and (with delegation) the IdP. `global.*` values
+  (gateway, model, images, IdP, namespaces) are read by `deploy/`.
 
 `k8s/` holds the tool servers: `helm-mcp` with `edit` in the managed
 namespace, `k8s-mcp` with `view` in the watched one, each behind a
@@ -319,6 +474,21 @@ renders those values through real `helm template`. A refusal reaches the
 model with its reason (`Refused` is an MCP `ToolError`; the SDK hides the
 message of any other exception), so the model can correct the call.
 
+Agent chains (`tests/test_chain.py`): the handle is kept per request (also
+for overlapping requests), replaces the person's token on gateway calls, and
+the remote-agent tools send the credential, the person or the handle, and
+the A2A version on every request, to a card built from the gateway URL.
+
+Gateway setup (`tests/test_provision.py`): tool servers include every called
+agent's (and a loop or an unknown callee stops before anything changes), the
+config document is upserted by id and reports only changes, an agent that
+calls nobody may reach no other agent (an empty allowlist means all), a
+re-run brings the live key to the plan, and workload or delegation settings
+without their issuer are refused.
+
+The charts: `helm lint` and `helm template` for `chart/`, `app/chart/` and
+`deploy/` (after `helm dependency build deploy/`).
+
 ## Models
 
 The agents need a model with tool calling. With small local models the wiring
@@ -331,6 +501,49 @@ for real work, and do not alert on the first line of a scheduled report
 without checking it against a model you trust.
 
 ## What was tested
+
+### The platform (`deploy/`)
+
+Against einfachllm built from this branch (`serve`, SQLite), Keycloak 26.4.2,
+a local kube-apiserver 1.31 + etcd 3.5, `google-adk` 2.15.0 in the image
+(2.15.1 in the unit tests) with `a2a-sdk` 1.3.1, and Chromium. This sandbox
+cannot run nested containers, so no kubelet: the images were built and run
+with docker exactly as the rendered manifests say (image, command, env,
+user, read-only root, dropped capabilities, Secret and ConfigMap files,
+projected ServiceAccount tokens minted by that API server with the
+manifests' audiences). The model was a scripted stand-in
+(`app/e2e/fake_model.py`).
+
+- `helm dependency build`, `helm lint` and `helm install` of `deploy/` into
+  the API server: every object accepted (the hook Job then waits for a
+  controller that is not there). RBAC checked with `kubectl auth can-i`:
+  `k8s-mcp` may list pods and deployments and read pod logs in the watched
+  namespaces, not Secrets, not delete, not other namespaces; the agents'
+  ServiceAccounts may do nothing.
+- The setup job against a fresh einfachllm: it read the cluster's issuer and
+  key set from the API server, registered `k8s` and `deploy-watcher`, the
+  workload and delegation issuers, created the owner, the team and both
+  agents with workload keys (no secret anywhere) and their policies. A second
+  run: `unchanged` throughout.
+- Alice (in the delegation team) signs in at Keycloak and asks "Is
+  everything fine in namespace shop?". The assistant asks the watcher through
+  the gateway; the watcher lists deployments and pods with real `kubectl`
+  against the API server (an unhealthy `api` deployment and a crash-looping
+  pod, states written into the API server) and the findings reach the
+  browser. Usage rows: 7 watcher calls in one chain at depth 1 with delegator
+  alice, 3 assistant calls for alice outside any chain.
+- The watcher's own ServiceAccount token without a chain: 403 "this agent
+  acts only within a chain". Bob (not in the delegation team): refused, no
+  run.
+- Two problems this found and fixed: ADK refused the gateway's card over
+  plain http off loopback (the template now builds the card), and LiteLLM
+  fetched its price list from GitHub on the first call (now off).
+
+Not tested: a real kubelet, CNI and ingress (NetworkPolicies are rendered and
+accepted, not enforced here), container logs, Entra ID end to end, a real
+model.
+
+### The template and the Helm agent
 
 Against `einfachllm serve` (SQLite, built from this branch), Ollama
 (`qwen2.5:1.5b`, `qwen2.5:7b`), `helm` v3.16.4, `kubectl` v1.31 and a local

@@ -95,7 +95,10 @@ def cluster_issuer(audience: str, issuer_id: str) -> dict:
     read from the API server with this pod's ServiceAccount token (bound to the
     `system:service-account-issuer-discovery` role)."""
     token = (SA_DIR / "token").read_text().strip()
-    api = "https://kubernetes.default.svc"
+    # What the kubelet sets in every pod; the service name as a fallback.
+    host = os.environ.get("KUBERNETES_SERVICE_HOST", "kubernetes.default.svc")
+    port = os.environ.get("KUBERNETES_SERVICE_PORT", "443")
+    api = f"https://[{host}]:{port}" if ":" in host else f"https://{host}:{port}"
     with httpx.Client(verify=str(SA_DIR / "ca.crt"), timeout=15.0,
                       headers={"Authorization": f"Bearer {token}"}) as c:
         discovery = c.get(f"{api}/.well-known/openid-configuration")

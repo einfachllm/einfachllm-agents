@@ -1,6 +1,10 @@
 # One release of this chart is one agent. Per agent, set at least `agent.module`
 # (see agents/*/values.yaml) and the gateway; everything else is shared.
 
+# Name of the agent's objects and ServiceAccount (default: the release name);
+# deploy/ sets it to run several agents in one release.
+nameOverride: ""
+
 agent:
   # Python module with `root_agent`, e.g. agents.helm_agent
   module: ""
@@ -61,6 +65,9 @@ a2a:
   # Namespaces besides the gateway's that may call the agent directly, e.g. the
   # app that sends person tokens (delegation).
   allowFromNamespaces: []
+  # Pods in this namespace that may call the agent directly, as label maps,
+  # e.g. [{app.kubernetes.io/name: agent-app}].
+  allowFromPods: []
 
 # Run the agent on a schedule with a fixed prompt (CronJob); the answer goes
 # to the job's log. Real writes are declined in scheduled runs.
@@ -68,6 +75,19 @@ schedule:
   enabled: false
   cron: "*/15 * * * *"
   prompt: ""
+
+# Outgoing traffic: only DNS, the gateway and (with delegation) the IdP. Off by
+# default for compatibility; deploy/ turns it on.
+networkPolicy:
+  egress:
+    enabled: false
+    gatewayPort: 8000
+    # Where the IdP is, for the token exchange: its namespace in the cluster,
+    # or its address ranges; with neither, HTTPS to anywhere is allowed for it.
+    idp:
+      namespace: ""
+      port: 8080
+      cidrs: []
 
 resources:
   requests: { cpu: 100m, memory: 256Mi }
