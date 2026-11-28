@@ -1,0 +1,107 @@
+{{- if .Values.provision.enabled }}
+{{- $g := .Values.global -}}
+# The gateway setup: a Job after every install and upgrade that brings the
+# gateway to the plan below (einfachllm_agent.provision). It changes only what
+# differs, so an upgrade with unchanged values is a no-op.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: einfachllm-agents-plan
+  labels: {{- include "platform.labels" (dict "ctx" . "component" "provision") | nindent 4 }}
+data:
+  plan.json: |
+    {{- include "platform.plan" . | nindent 4 }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: einfachllm-agents-provision
+  labels: {{- include "platform.labels" (dict "ctx" . "component" "provision") | nindent 4 }}
+automountServiceAccountToken: false
+---
+# Only to read this cluster's ServiceAccount token issuer and its public keys,
+# which the gateway needs to check the agents' tokens.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ .Release.Namespace }}-{{ .Release.Name }}-issuer-discovery
+  labels: {{- include "platform.labels" (dict "ctx" . "component" "provision") | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: einfachllm-agents-provision
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:service-account-issuer-discovery
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: einfachllm-agents-provision
+  labels: {{- include "platform.labels" (dict "ctx" . "component" "provision") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "platform.selector" (dict "ctx" . "component" "provision") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "platform.dnsEgress" . | nindent 4 }}
+    {{- include "platform.apiServerEgress" . | nindent 4 }}
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: {{ $g.gatewayNamespace }} }
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: einfachllm-agents-provision
+  labels: {{- include "platform.labels" (dict "ctx" . "component" "provision") | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation
+    # The plan changes with the values: a changed plan is a new hook run.
+    checksum/plan: {{ include "platform.plan" . | sha256sum }}
+spec:
+  backoffLimit: 6
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels: {{- include "platform.labels" (dict "ctx" . "component" "provision") | nindent 8 }}
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: einfachllm-agents-provision
+      securityContext: { runAsNonRoot: true, runAsUser: 10001, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: provision
+          image: "{{ $g.image.agent }}:{{ $g.image.tag }}"
+          command: ["python", "-m", "einfachllm_agent.provision", "/etc/plan/plan.json"]
+          env:
+            - { name: EINFACHLLM_URL, value: {{ $g.gatewayUrl | quote }} }
+            - { name: EINFACHLLM_ADMIN_KEY_FILE, value: /var/run/secrets/einfachllm-admin/admin-key }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: plan, mountPath: /etc/plan, readOnly: true }
+            - { name: admin-key, mountPath: /var/run/secrets/einfachllm-admin, readOnly: true }
+            - { name: sa-token, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true }
+          resources:
+            requests: { cpu: 20m, memory: 96Mi }
+            limits: { memory: 256Mi }
+      volumes:
+        - name: plan
+          configMap: { name: einfachllm-agents-plan }
+        - name: admin-key
+          secret:
+            secretName: {{ required "provision.adminKeySecret.name is required" .Values.provision.adminKeySecret.name }}
+            items: [{ key: {{ .Values.provision.adminKeySecret.key }}, path: admin-key }]
+        # A short-lived API token for the issuer discovery only.
+        - name: sa-token
+          projected:
+            sources:
+              - serviceAccountToken: { path: token, expirationSeconds: 600 }
+              - configMap:
+                  name: kube-root-ca.crt
+                  items: [{ key: ca.crt, path: ca.crt }]
+{{- end }}

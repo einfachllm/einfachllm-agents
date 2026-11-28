@@ -1,0 +1,22 @@
+apiVersion: v2
+name: einfachllm-agents
+description: >-
+  An ops assistant people talk to in a web app, which asks a deployment watcher
+  to check Kubernetes for them, all through einfachllm: the app, both agents,
+  the read-only Kubernetes tool server and the gateway setup in one release.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+dependencies:
+  - name: einfachllm-agent
+    alias: ops-assistant
+    version: 0.1.0
+    repository: file://../chart
+  - name: einfachllm-agent
+    alias: deploy-watcher
+    version: 0.1.0
+    repository: file://../chart
+  - name: agent-app
+    alias: app
+    version: 0.1.0
+    repository: file://../app/chart

@@ -1,0 +1,36 @@
+# What you set for your environment (Keycloak in the cluster; for Entra ID see
+# the comments in values.yaml). Before installing, create the three Secrets:
+#
+#   kubectl -n agents create secret generic einfachllm-admin --from-literal=admin-key=<einfachllm admin key>
+#   kubectl -n agents create secret generic ops-assistant-idp --from-literal=client-secret=<ops-assistant client secret>
+#   kubectl -n agents create secret generic agent-app-oidc --from-literal=client-secret=<agent-app client secret>
+#
+#   helm dependency build deploy/
+#   helm install agents deploy/ -n agents -f deploy/values-example.yaml
+
+global:
+  gatewayUrl: http://einfachllm.einfachllm.svc:8000
+  gatewayNamespace: einfachllm
+  model: gpt-eu
+  namespaces: [shop, payments]
+  image:
+    agent: registry.example.com/agents/adk-agent
+    k8sMcp: registry.example.com/agents/k8s-mcp
+    app: registry.example.com/agents/agent-app
+    tag: "0.1.0"
+  idp:
+    issuer: https://sso.example.com/realms/acme
+    tokenUrl: https://sso.example.com/realms/acme/protocol/openid-connect/token
+    namespace: keycloak
+
+app:
+  appUrl: https://ops.example.com
+  ingress:
+    className: nginx
+    tlsSecret: ops-example-com-tls
+
+provision:
+  org: acme
+  owner: alice
+  ownerEmail: alice@acme.example
+  delegationTeams: [ops]
