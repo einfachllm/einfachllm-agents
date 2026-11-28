@@ -84,7 +84,11 @@ def test_remote_agent_tools_send_through_the_gateway_with_the_right_headers():
     assert tool.name == "deploy_watcher"
     assert tool.description == "Checks deployments."
     remote = tool.agent
-    assert remote._agent_card_source == "http://gw:8000/a2a/deploy-watcher/.well-known/agent-card.json"
+    # A built card, not a URL: ADK refuses a fetched card over http off loopback.
+    assert remote._agent_card_source is None
+    [interface] = remote._agent_card.supported_interfaces
+    assert (interface.url, interface.protocol_binding, interface.protocol_version) == (
+        "http://gw:8000/a2a/deploy-watcher", "JSONRPC", "1.0")
 
     requests = []
 

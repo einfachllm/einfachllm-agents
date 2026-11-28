@@ -73,12 +73,13 @@ def remote_agents(gateway, agents: Iterable[str] | Mapping[str, str]) -> list:
 
     Each is an ADK RemoteA2aAgent wrapped as an AgentTool: the calling agent
     keeps the conversation and gets the other agent's answer back. Every HTTP
-    request (card and sends) carries this agent's credential and, through
+    request carries this agent's credential and, through
     `gateway.headers`, the person it serves or the chain it is part of.
 
     The called agent must answer without asking a person to confirm anything
     (a task in INPUT_REQUIRED cannot be relayed here); use read-only agents.
     """
+    from a2a.types import AgentCapabilities, AgentCard, AgentInterface
     from google.adk.agents.remote_a2a_agent import RemoteA2aAgent
     from google.adk.tools.agent_tool import AgentTool
 
@@ -101,9 +102,24 @@ def remote_agents(gateway, agents: Iterable[str] | Mapping[str, str]) -> list:
             headers=version_headers,
             event_hooks={"request": [add_headers]},
         )
+        # The card the gateway would serve for /a2a/<id>, built here instead
+        # of fetched: one request less per call, and ADK refuses a fetched card
+        # (and its RPC URL) over plain http on anything but loopback, while an
+        # in-cluster gateway is often plain http. Transport security is the
+        # gateway URL's: the model and tool calls go there the same way.
+        card = AgentCard(
+            name=agent_id,
+            description=description,
+            version="0.1.0",
+            supported_interfaces=[AgentInterface(url=f"{gateway.settings.url}/a2a/{agent_id}",
+                                                 protocol_binding="JSONRPC", protocol_version="1.0")],
+            capabilities=AgentCapabilities(streaming=True),
+            default_input_modes=["text/plain"],
+            default_output_modes=["text/plain"],
+        )
         remote = RemoteA2aAgent(
             name=_TOOL_NAME.sub("_", agent_id),
-            agent_card=f"{gateway.settings.url}/a2a/{agent_id}/.well-known/agent-card.json",
+            agent_card=card,
             description=description,
             httpx_client=client,
         )
