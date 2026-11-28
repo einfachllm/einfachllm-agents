@@ -1,0 +1,79 @@
+{{- $appUrl := required "appUrl is required" .Values.appUrl -}}
+{{- if not (hasPrefix "https://" $appUrl) }}
+{{- fail "appUrl must be https: the session cookie is Secure" }}
+{{- end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "app.name" . }}
+  labels:
+    {{- include "app.labels" . | nindent 4 }}
+# The app needs no Kubernetes API access.
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "app.name" . }}
+  labels:
+    {{- include "app.labels" . | nindent 4 }}
+spec:
+  # Sessions are in memory (see values.yaml): one pod, replaced, never two at once.
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels:
+      {{- include "app.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "app.labels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "app.name" . }}
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: app
+          image: {{ include "app.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - { name: http, containerPort: 3000 }
+          env:
+            - { name: APP_URL, value: {{ $appUrl | quote }} }
+            - { name: AGENT_URL, value: {{ include "app.agentUrl" . | quote }} }
+            - { name: OIDC_ISSUER, value: {{ required "oidc.issuer (or global.idp.issuer) is required" (.Values.oidc.issuer | default (((.Values.global).idp | default dict).issuer)) | quote }} }
+            - { name: OIDC_CLIENT_ID, value: {{ required "oidc.clientId is required" .Values.oidc.clientId | quote }} }
+            - { name: OIDC_CLIENT_SECRET_FILE, value: /var/run/secrets/oidc/client-secret }
+            - { name: OIDC_SCOPE, value: {{ .Values.oidc.scope | quote }} }
+            - { name: SESSION_IDLE_SECONDS, value: {{ .Values.sessionIdleSeconds | quote }} }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: oidc-secret, mountPath: /var/run/secrets/oidc, readOnly: true }
+          readinessProbe:
+            httpGet: { path: /, port: http }
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+      volumes:
+        - name: oidc-secret
+          secret:
+            secretName: {{ required "oidc.clientSecret.name is required" .Values.oidc.clientSecret.name }}
+            items:
+              - { key: {{ .Values.oidc.clientSecret.key }}, path: client-secret }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "app.name" . }}
+  labels:
+    {{- include "app.labels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "app.selector" . | nindent 4 }}
+  ports:
+    - { name: http, port: {{ .Values.service.port }}, targetPort: http }

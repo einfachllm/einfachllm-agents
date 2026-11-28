@@ -1,0 +1,92 @@
+{{- $ns := .Release.Namespace -}}
+{{- $g := .Values.global -}}
+# The read-only Kubernetes tool server: deployments, pods, events, logs of the
+# watched namespaces. It holds the cluster rights (`view` there); the agents
+# hold none and reach it only through the gateway.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: k8s-mcp
+  labels: {{- include "platform.labels" (dict "ctx" . "component" "k8s-mcp") | nindent 4 }}
+automountServiceAccountToken: true
+{{- range $g.namespaces }}
+---
+# `view`: read most objects including pods/log, but not Secrets.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: k8s-mcp-view-{{ $ns }}
+  namespace: {{ . }}
+  labels: {{- include "platform.labels" (dict "ctx" $ "component" "k8s-mcp") | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: k8s-mcp
+    namespace: {{ $ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: view
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: k8s-mcp
+  labels: {{- include "platform.labels" (dict "ctx" . "component" "k8s-mcp") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {{- include "platform.selector" (dict "ctx" . "component" "k8s-mcp") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "platform.labels" (dict "ctx" . "component" "k8s-mcp") | nindent 8 }}
+    spec:
+      serviceAccountName: k8s-mcp
+      securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: k8s-mcp
+          image: "{{ $g.image.k8sMcp }}:{{ $g.image.tag }}"
+          ports: [{ containerPort: 9001, name: mcp }]
+          env:
+            - { name: MCP_NAMESPACES, value: {{ join "," $g.namespaces | quote }} }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+          readinessProbe:
+            tcpSocket: { port: mcp }
+          resources: {{- toYaml .Values.k8sMcp.resources | nindent 12 }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: k8s-mcp
+  labels: {{- include "platform.labels" (dict "ctx" . "component" "k8s-mcp") | nindent 4 }}
+spec:
+  selector: {{- include "platform.selector" (dict "ctx" . "component" "k8s-mcp") | nindent 4 }}
+  ports: [{ port: 9001, targetPort: mcp, name: mcp }]
+---
+# In: only the gateway, so there is no way around its tool catalog, policies,
+# guardrails and audit. Out: DNS and the API server.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: k8s-mcp
+  labels: {{- include "platform.labels" (dict "ctx" . "component" "k8s-mcp") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "platform.selector" (dict "ctx" . "component" "k8s-mcp") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: {{ $g.gatewayNamespace }} }
+      ports: [{ port: 9001 }]
+  egress:
+    {{- include "platform.dnsEgress" . | nindent 4 }}
+    {{- include "platform.apiServerEgress" . | nindent 4 }}

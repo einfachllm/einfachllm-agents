@@ -1,0 +1,56 @@
+{{- if .Values.networkPolicy.enabled }}
+# In: only the ingress controller. Out: DNS, the agent and the IdP; nothing
+# else, so the app cannot be used to reach the gateway, the tool servers or
+# the cloud metadata endpoint.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "app.name" . }}
+  labels:
+    {{- include "app.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "app.selector" . | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        {{- range .Values.networkPolicy.ingressFromNamespaces }}
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: {{ . }} }
+        {{- end }}
+      ports: [{ port: 3000 }]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: kube-system }
+          podSelector:
+            matchLabels: { k8s-app: kube-dns }
+      ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: {{ include "app.agentNamespace" . }} }
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: einfachllm-agent
+              app.kubernetes.io/instance: {{ .Values.agent.name }}
+      ports: [{ port: {{ .Values.agent.port }} }]
+    {{- with (merge (dict) ((.Values.global).idp | default dict) .Values.networkPolicy.idp) }}
+    {{- if .namespace }}
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: {{ .namespace }} }
+      ports: [{ port: {{ .port }} }]
+    {{- else if .cidrs }}
+    - to:
+        {{- range .cidrs }}
+        - ipBlock: { cidr: {{ . }} }
+        {{- end }}
+      ports: [{ port: 443 }]
+    {{- else }}
+    # The IdP's address is unknown here: HTTPS to anywhere. Set
+    # networkPolicy.idp to narrow it.
+    - ports: [{ port: 443 }]
+    {{- end }}
+    {{- end }}
+{{- end }}

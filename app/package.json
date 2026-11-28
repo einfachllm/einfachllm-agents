@@ -1,0 +1,32 @@
+{
+  "name": "einfachllm-agent-app",
+  "private": true,
+  "version": "0.1.0",
+  "description": "A small web app that lets signed-in people talk to one ADK agent over A2A, on their own behalf",
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "start": "node server/main.ts",
+    "test": "node --test server/*.test.ts",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@a2a-js/sdk": "1.3.0",
+    "@fastify/cookie": "11.1.5",
+    "@fastify/static": "11.0.0",
+    "fastify": "5.12.8",
+    "openid-client": "6.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "7.0.2",
+    "vite": "8.4.0"
+  }
+}

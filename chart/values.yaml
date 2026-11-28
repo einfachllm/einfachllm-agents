@@ -1,0 +1,94 @@
+# One release of this chart is one agent. Per agent, set at least `agent.module`
+# (see agents/*/values.yaml) and the gateway; everything else is shared.
+
+# Name of the agent's objects and ServiceAccount (default: the release name);
+# deploy/ sets it to run several agents in one release.
+nameOverride: ""
+
+agent:
+  # Python module with `root_agent`, e.g. agents.helm_agent
+  module: ""
+  # Namespaces the agent should work in (prompt hint; the tool servers enforce
+  # their own MCP_NAMESPACES and RBAC).
+  namespaces: []
+  extraEnv: []
+
+gateway:
+  url: http://einfachllm.einfachllm.svc:8000
+  model: gpt-eu
+  # Kubernetes namespace of the gateway: the only one allowed to reach the
+  # agent's A2A port.
+  namespace: einfachllm
+  # Workload identity: the agent authenticates with a projected ServiceAccount
+  # token for this audience (= access.workload_identity.issuers[].audience).
+  # Bind a key to system:serviceaccount:<release namespace>:<serviceAccount name>.
+  workloadAudience: einfachllm
+  tokenExpirationSeconds: 3600
+  # Alternative to workload identity: an existing Secret holding the agent key.
+  # When set, the key is used instead of the token.
+  apiKeySecret:
+    name: ""
+    key: api-key
+
+image:
+  repository: adk-agent
+  tag: latest
+  pullPolicy: IfNotPresent
+
+serviceAccount:
+  # Defaults to the release name.
+  name: ""
+
+# Acting on behalf of a person (einfachllm Stage B, docs/delegation.md).
+# off: the agent acts with its own rights. optional/required: an app sends the
+# person's access token to the agent's A2A endpoint; the agent exchanges it at
+# the IdP and every gateway call carries the person. `required` refuses calls
+# without one (and cannot be combined with `schedule`). On the gateway: bind the
+# agent key's `delegation_client` to `clientId` and set the agent's
+# `delegation_teams`.
+delegation:
+  mode: "off"
+  flow: keycloak                 # keycloak | entra
+  tokenUrl: ""                   # the IdP's token endpoint
+  clientId: ""                   # the agent's client id at the IdP
+  clientSecret:                  # an existing Secret with the agent's client secret
+    name: ""
+    key: client-secret
+  audience: ""                   # keycloak: the gateway's client id
+  scope: ""                      # keycloak: optional client scope; entra: the gateway's scope
+
+# Serve the agent over A2A (Deployment + Service), to register in upstreams.a2a.
+a2a:
+  enabled: true
+  replicas: 1
+  port: 8080
+  # Namespaces besides the gateway's that may call the agent directly, e.g. the
+  # app that sends person tokens (delegation).
+  allowFromNamespaces: []
+  # Pods in this namespace that may call the agent directly, as label maps,
+  # e.g. [{app.kubernetes.io/name: agent-app}].
+  allowFromPods: []
+
+# Run the agent on a schedule with a fixed prompt (CronJob); the answer goes
+# to the job's log. Real writes are declined in scheduled runs.
+schedule:
+  enabled: false
+  cron: "*/15 * * * *"
+  prompt: ""
+
+# Outgoing traffic: only DNS, the gateway and (with delegation) the IdP. Off by
+# default for compatibility; deploy/ turns it on.
+networkPolicy:
+  egress:
+    enabled: false
+    gatewayPort: 8000
+    # Where the IdP is, for the token exchange: its namespace in the cluster,
+    # or its address ranges; with neither, HTTPS to anywhere is allowed for it.
+    idp:
+      namespace: ""
+      port: 8080
+      cidrs: []
+
+resources:
+  requests: { cpu: 100m, memory: 256Mi }
+  limits: { memory: 512Mi }

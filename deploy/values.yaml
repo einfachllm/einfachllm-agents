@@ -1,0 +1,129 @@
+# einfachllm-agents: everything in one release (see README.md, "Deploy").
+#
+#   helm dependency build deploy/
+#   helm install agents deploy/ -n agents --create-namespace -f my-values.yaml
+#
+# Set at least what `values-example.yaml` sets: the app's URL, your IdP, the
+# namespaces to watch, the gateway model, and the Secrets named below.
+
+global:
+  # The einfachllm gateway, from inside the cluster.
+  gatewayUrl: http://einfachllm.einfachllm.svc:8000
+  gatewayNamespace: einfachllm
+  # The gateway model or alias both agents use (it needs tool calling).
+  model: gpt-eu
+  # Namespaces the watcher may look at (RoleBindings with `view` are created
+  # there, and the agents are told about them).
+  namespaces: [shop]
+  image:
+    agent: adk-agent        # docker build --target agent .
+    k8sMcp: k8s-mcp         # docker build --target k8s-mcp .
+    app: agent-app          # docker build app/
+    tag: latest
+  # The IdP people sign in with (Keycloak or Entra ID).
+  idp:
+    # Keycloak: https://sso.example/realms/acme
+    # Entra ID: https://login.microsoftonline.com/<tenant id>/v2.0
+    issuer: ""
+    # Keycloak: <issuer>/protocol/openid-connect/token
+    # Entra ID: https://login.microsoftonline.com/<tenant id>/oauth2/v2.0/token
+    tokenUrl: ""
+    # For the NetworkPolicies: the IdP's namespace in the cluster, or its
+    # address ranges; with neither, HTTPS to anywhere is allowed for it.
+    namespace: ""
+    port: 8080
+    cidrs: []
+
+# ---- the person-facing agent ----------------------------------------------------
+ops-assistant:
+  nameOverride: ops-assistant
+  agent:
+    module: agents.ops_assistant
+  delegation:
+    # It acts only for the signed-in person (the app sends their token).
+    mode: required
+    flow: keycloak                      # keycloak | entra
+    clientId: ops-assistant             # its client at the IdP (token exchange / OBO)
+    clientSecret: { name: ops-assistant-idp, key: client-secret }
+    audience: einfachllm-gateway        # keycloak: the gateway's client id
+    scope: gateway-audience             # keycloak: optional scope; entra: api://<gateway app id>/access_as_user
+  a2a:
+    port: 8080
+    # Only the app's pod calls it; the gateway needs no way in.
+    allowFromPods:
+      - app.kubernetes.io/name: agent-app
+  networkPolicy:
+    egress: { enabled: true }
+
+# ---- the watcher it asks ----------------------------------------------------------
+deploy-watcher:
+  nameOverride: deploy-watcher
+  agent:
+    module: agents.deploy_watcher
+  # Chain-only: it runs only inside a chain started for a person, so no
+  # schedule (a scheduled check needs an identity of its own).
+  schedule: { enabled: false }
+  a2a:
+    port: 8080
+  networkPolicy:
+    egress: { enabled: true }
+
+# ---- the web app -------------------------------------------------------------------
+app:
+  nameOverride: agent-app
+  appUrl: https://ops.example.com
+  agent:
+    name: ops-assistant
+    port: 8080                         # = ops-assistant.a2a.port
+  oidc:
+    clientId: agent-app
+    clientSecret: { name: agent-app-oidc, key: client-secret }
+    # Keycloak: an audience mapper on agent-app adds ops-assistant; this is enough.
+    # Entra ID: "openid profile offline_access api://<ops-assistant app id>/access_as_user".
+    scope: openid profile
+  ingress:
+    enabled: true
+    className: ""
+    tlsSecret: ""
+  networkPolicy:
+    ingressFromNamespaces: [ingress-nginx]
+
+# ---- the read-only Kubernetes tool server ---------------------------------------------
+k8sMcp:
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 256Mi }
+  # The API server, for the tool server's and the setup job's egress rule:
+  # its address ranges (`kubectl get endpoints kubernetes`); empty = 443 and
+  # 6443 to anywhere.
+  apiServerCidrs: []
+
+# ---- the gateway setup ------------------------------------------------------------------
+provision:
+  # A Helm hook after every install and upgrade runs einfachllm_agent.provision
+  # with a plan built from these values. Idempotent: a second run changes
+  # nothing. Off: run it yourself (README, "Without the setup job").
+  enabled: true
+  # A Secret with a key of an einfachllm admin (the master key works) that
+  # holds tenancy:write, keys:write, config:write, policies:write, reload.
+  adminKeySecret: { name: einfachllm-admin, key: admin-key }
+  # The organization the agents belong to, and the person who answers for them.
+  org: local
+  owner: ""
+  # Creates the owner when they do not exist yet (they sign in through SSO later).
+  ownerEmail: ""
+  # Members of these teams may use the assistant (created empty if missing).
+  delegationTeams: [ops]
+  # How the gateway checks the agents' ServiceAccount tokens: the setup job
+  # reads this cluster's issuer and key set and stores them in the gateway.
+  # Run an upgrade after the cluster rotates its signing keys.
+  workloadIssuer:
+    id: cluster
+    audience: einfachllm               # = the agent chart's gateway.workloadAudience
+  # The delegation issuer the gateway trusts for people's tokens.
+  delegationIssuer:
+    id: idp
+    audience: einfachllm-gateway       # keycloak: the gateway's client id; entra: the gateway app's client id
+    userClaim: preferred_username      # entra: upn
+  # The tool server's region in the gateway (local | eu | other).
+  region: local

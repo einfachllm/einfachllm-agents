@@ -1,0 +1,12 @@
+# helm install deploy-watcher chart/ -n agents -f agents/deploy_watcher/values.yaml
+agent:
+  module: agents.deploy_watcher
+  namespaces: [shop]
+gateway:
+  model: gpt-eu
+a2a:
+  enabled: true        # ask it on demand through /a2a
+schedule:
+  enabled: true        # and let it check on its own
+  cron: "*/15 * * * *"
+  prompt: "Check namespace shop for anything unusual and report."

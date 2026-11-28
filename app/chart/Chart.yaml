@@ -1,0 +1,6 @@
+apiVersion: v2
+name: agent-app
+description: A small web app that lets signed-in people use one ADK agent over A2A, on their own behalf
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

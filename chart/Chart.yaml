@@ -1,0 +1,6 @@
+apiVersion: v2
+name: einfachllm-agent
+description: Deploys one ADK agent from the einfachllm agent template (einfachllm-agents).
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

@@ -1,0 +1,13 @@
+# Overlay: the Helm agent acts only on behalf of a person (Keycloak example).
+#   kubectl -n agents create secret generic helm-agent-idp --from-literal=client-secret=...
+#   helm install helm-agent chart/ -n agents -f agents/helm_agent/values.yaml -f agents/helm_agent/values-delegation.yaml
+delegation:
+  mode: required
+  flow: keycloak
+  tokenUrl: https://sso.example/realms/acme/protocol/openid-connect/token
+  clientId: helm-agent
+  clientSecret: { name: helm-agent-idp, key: client-secret }
+  audience: einfachllm-gateway
+  scope: gateway-audience
+a2a:
+  allowFromNamespaces: [ops-portal]   # the app that sends person tokens

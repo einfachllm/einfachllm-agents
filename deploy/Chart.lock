@@ -1,0 +1,12 @@
+dependencies:
+- name: einfachllm-agent
+  repository: file://../chart
+  version: 0.1.0
+- name: einfachllm-agent
+  repository: file://../chart
+  version: 0.1.0
+- name: agent-app
+  repository: file://../app/chart
+  version: 0.1.0
+digest: sha256:e0930a00a535ae20cf1c313a788b78429298d9f54bdf5b19cc5165d6fb424292
+generated: "2026-11-28T12:38:04.786470361Z"
