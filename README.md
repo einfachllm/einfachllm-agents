@@ -41,7 +41,7 @@ einfachllm, which you can use for your own agents
 
 - **einfachllm** in the cluster (its Helm chart
   [`deploy/helm/einfachllm`](https://github.com/einfachllm/einfachllm/tree/main/deploy/helm/einfachllm)),
-  newer than v0.2.1 (see [Compatibility](#compatibility)), with a model or
+  0.3.0 or newer (see [Compatibility](#compatibility)), with a model or
   alias that supports tool calling, and an admin key (the master key works).
 - **An IdP**, Keycloak or Entra ID, where people sign in. Three clients (app
   registrations in Entra):
@@ -150,7 +150,7 @@ agents, A2A guardrails and tool-access policies.
 
 | This repository | einfachllm |
 | --- | --- |
-| `main` | `main` at [`1d2481f`](https://github.com/einfachllm/einfachllm/commit/1d2481f) or newer: the first release after v0.2.1. v0.2.1 itself lacks fixes the agents rely on (chain lifecycle, A2A guardrails, MCP server fencing). |
+| `main` | [0.3.0](https://github.com/einfachllm/einfachllm/releases/tag/v0.3.0) or newer. v0.2.1 lacks fixes the agents rely on (chain lifecycle, A2A guardrails, MCP server fencing). |
 
 The tested versions of each part are in [What was tested](#what-was-tested).
 
@@ -515,7 +515,7 @@ without checking it against a model you trust.
 
 ### The platform (`deploy/`)
 
-Against einfachllm `main` at `1d2481f` (`serve`, SQLite), Keycloak 26.4.2,
+Against an einfachllm build from before the 0.3.0 release (`serve`, SQLite; its history was later squashed into 0.3.0), Keycloak 26.4.2,
 a local kube-apiserver 1.31 + etcd 3.5, `google-adk` 2.15.0 in the image
 (2.15.1 in the unit tests) with `a2a-sdk` 1.3.1, and Chromium. This sandbox
 cannot run nested containers, so no kubelet: the images were built and run
