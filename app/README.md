@@ -199,7 +199,7 @@ identity); the watcher and the assistant (`AGENT_DELEGATION=required`,
 
 ## What was tested
 
-Against einfachllm `main` at `1d2481f` (`serve`, SQLite), Keycloak 26.4.2,
+Against an einfachllm build from before the 0.3.0 release (`serve`, SQLite; its history was later squashed into 0.3.0), Keycloak 26.4.2,
 `google-adk` 2.15.1 with `a2a-sdk` 1.3.1 (A2A protocol 1.0, JSON-RPC),
 `@a2a-js/sdk` 1.3.0, Node 22.23, Chromium through Playwright:
 
